@@ -73,6 +73,12 @@ const PROTECTED_ROOMS = new Set(['pub:sys-users', 'pub:team-accounts']);
 
 export function applyOps(db, ops) {
   const next = normalize(structuredClone(db));
+  // Dosyaya ELLE eklenen "silindi" işaretlerini de uygula: işaretli odanın tanımı ve kayıtları bir sonraki yazımda kalkar
+  for (const id of Object.keys(next.deletedRooms)) {
+    if (PROTECTED_ROOMS.has(id)) continue;
+    delete next.rooms[id];
+    delete next.records[id];
+  }
   for (const op of ops) {
     if (op.type === 'roomDelete') {
       // Odayı ve tüm kayıtlarını kaldır; id "silinmişler" listesine girer ki kuyrukta kalmış eski kayıtlar odayı geri getirmesin

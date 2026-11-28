@@ -112,6 +112,13 @@ const normalize = (d) => ({ ...emptyDB(), ...(d || {}), rooms: { ...(d?.rooms ||
 function applyOps(db, ops) {
   const next = normalize(structuredClone(db));
   let applied = 0;
+  // Dosyaya elle eklenen "silindi" işaretleri: işaretli odanın tanımı ve kayıtları bu yazımda kalkar
+  for (const id of Object.keys(next.deletedRooms)) {
+    if (id.startsWith('pub:sys-') || id === 'pub:team-accounts') continue;
+    if (next.rooms[id] || next.records[id]) applied++;
+    delete next.rooms[id];
+    delete next.records[id];
+  }
   for (const op of ops) {
     if (op.type === 'roomDelete') {
       if (next.rooms[op.roomId] || next.records[op.roomId]) applied++;

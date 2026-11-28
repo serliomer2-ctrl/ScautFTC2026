@@ -118,6 +118,7 @@ Faz 6'daki sabit üye listesi (`team-members.json`) kaldırıldı; herkes serbes
 
 ### Oda silme, oda koduyla giriş ve çıkarılma (Faz 7.1)
 - **Ortak oda silme:** ⇄ Alan → odanın kartı → “🗑 Odayı herkes için sil” (yalnızca odayı oluşturan yönetici; onay için `SİL` yazılır). Oda ve tüm kayıtları veri dosyasından kalkar; diğer kullanıcıların listesinden otomatik düşer.
+- **Dosyadan elle silme (yönetici hesabı gerekmez):** veri deposundaki `scouting_data.json` içinde en üst seviyeye `"deletedRooms": { "<oda id>": { "by": "elle" } }` ekleyin (oda id'si `rooms` altında oda adının yanında). Kullanıcıların listesinden hemen düşer; odanın tanımı ve kayıtları bir sonraki senkronizasyon yazımında dosyadan kendiliğinden temizlenir. Sistem odaları (`pub:sys-users`, `pub:team-accounts`) korunur.
 - **V1 turnuva odası silme:** 🏟 Turnuva Odaları ekranında, oluşturduğunuz odanın yanındaki 🗑 (yalnızca oluşturan hesap).
 - **V1 ekranı:** ad+şifreli “özel takım odası” girişi kaldırıldı → yerine **🔑 Oda Kodu** (ROOM-… / takım davet kodu). “Hesabımın odaları” listesinden kodsuz giriş; V1 odasındayken başlıktaki **🏟 Odalar** ile geri dönüş.
 - **Çıkarılma:** Mentör üyeyi takımdan / oda yöneticisi takımı odadan çıkarınca alan o kullanıcıların listesinden otomatik silinir ve aynı kodla kendini yeniden ekleyemez.
