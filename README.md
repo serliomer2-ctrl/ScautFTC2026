@@ -116,6 +116,12 @@ Faz 6'daki sabit üye listesi (`team-members.json`) kaldırıldı; herkes serbes
 | Kayıt alanları | `App.jsx` | Yeni kayıtlara `scouterId` (hesap), `scoutTeam {number, name}`, `teamCode` eklenir; eski kayıtlar değişmez |
 | Eski (v1) odalar | `Login.jsx` | ⇄ Alan → “Eski (v1) turnuva odası aç” ile önceki ortak/özel odalara erişim sürer |
 
+### Oda silme, oda koduyla giriş ve çıkarılma (Faz 7.1)
+- **Ortak oda silme:** ⇄ Alan → odanın kartı → “🗑 Odayı herkes için sil” (yalnızca odayı oluşturan yönetici; onay için `SİL` yazılır). Oda ve tüm kayıtları veri dosyasından kalkar; diğer kullanıcıların listesinden otomatik düşer.
+- **V1 turnuva odası silme:** 🏟 Turnuva Odaları ekranında, oluşturduğunuz odanın yanındaki 🗑 (yalnızca oluşturan hesap).
+- **V1 ekranı:** ad+şifreli “özel takım odası” girişi kaldırıldı → yerine **🔑 Oda Kodu** (ROOM-… / takım davet kodu). “Hesabımın odaları” listesinden kodsuz giriş; V1 odasındayken başlıktaki **🏟 Odalar** ile geri dönüş.
+- **Çıkarılma:** Mentör üyeyi takımdan / oda yöneticisi takımı odadan çıkarınca alan o kullanıcıların listesinden otomatik silinir ve aynı kodla kendini yeniden ekleyemez.
+
 **Güvenlik ve ölçek sınırları:** İzolasyon şifrelemeyle sağlanır – kodu bilmeyen takım verisini **okuyamaz**. Ancak sunucu
 olmadığından yazma anahtarı istemcidedir: kötü niyetli biri şifreli kayıtları silebilir/bozabilir (okuyamaz). Davet kodu
 değiştirilemez (tüm verinin yeniden şifrelenmesi gerekir); çıkarılan üye kodu bildiği sürece veriyi okuyabilir; oda/takım

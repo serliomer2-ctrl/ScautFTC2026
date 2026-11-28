@@ -25,11 +25,11 @@ import Report from './components/Report.jsx';
 import { averageRecords, resolvedForStats } from './lib/consensus.js';
 import AuthScreen from './components/AuthScreen.jsx';
 import TasksHub from './components/Tasks.jsx';
-import { loadAuth, refreshProfile, sessionFor, setActive, signOut as tenantSignOut } from './lib/tenancy.js';
+import { loadAuth, pruneSpaces, refreshProfile, sessionFor, setActive, signOut as tenantSignOut } from './lib/tenancy.js';
 import SpacesPanel from './components/SpacesPanel.jsx';
 import ShareToRoom, { SharedPicklists } from './components/ShareToRoom.jsx';
 import HeatMap from './components/HeatMap.jsx';
-import { pullOnly } from './lib/store.js';
+import { loadCache, pullOnly, subscribe as subscribeStore } from './lib/store.js';
 import { taskProgress } from './lib/tasks.js';
 import { cachedEvent } from './lib/ftcscout.js';
 import { exportPitCSV } from './lib/exportExtra.js';
@@ -101,6 +101,41 @@ export default function App() {
     return s?.legacy ? s : null;
   });
   const [legacyPick, setLegacyPick] = useState(false);
+  const [notice, setNotice] = useState('');
+  // Oda silindiyse veya mentör/yönetici çıkardıysa alan listeden düşer (her senkronizasyondan sonra kontrol)
+  useEffect(() => {
+    if (!account) return undefined;
+    let busy = false;
+    const check = async () => {
+      // Açık V1 odası silindiyse (bu cihazdan ya da başkası tarafından) o oturumdan çık
+      setSession((s) => {
+        if (!s?.legacy) return s;
+        const gone = loadCache().deletedRooms?.[s.roomId] || loadQueue().some((o) => o.type === 'roomDelete' && o.roomId === s.roomId);
+        if (!gone) return s;
+        saveSession(null);
+        return null;
+      });
+      if (busy) return;
+      busy = true;
+      try {
+        const cur = loadAuth();
+        if (!cur) return;
+        const { auth: next, dropped } = await pruneSpaces(cur);
+        if (dropped.length) {
+          setAccount(next);
+          setNotice(dropped.map((d) => `“${d.name}”: ${d.reason}`).join(' · '));
+          setTimeout(() => setNotice(''), 6000);
+          // Açık olan oda kalktıysa ondan çık
+          setSession((s) => (s && !s.legacy && !next.spaces.some((x) => x.roomId === s.roomId) ? null : s));
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    check();
+    return subscribeStore(check);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account?.userId]);
   // Başka cihazda katılınan alanları getir (internet varsa)
   useEffect(() => {
     if (!account) return;
@@ -140,17 +175,36 @@ export default function App() {
   };
 
   if (!account) return <AuthScreen onAuth={setAccount} />;
+  const banner = notice ? (
+    <div className="fixed inset-x-0 top-3 z-[60] mx-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-warn p-3 text-sm font-bold text-black shadow-2xl">⚠ {notice}</div>
+  ) : null;
   if (legacyPick)
     return (
-      <div>
-        <Login onEnter={(s) => (enter({ ...s, legacy: true }), setLegacyPick(false))} defaultScouter={account.adSoyad} lockedScouter />
-        <button className="mx-auto -mt-4 mb-8 block text-sm text-muted underline" onClick={() => setLegacyPick(false)}>← Alanlarıma dön</button>
-      </div>
+      <>
+        {banner}
+        <Login
+          onEnter={(s) => (enter({ ...s, legacy: true }), setLegacyPick(false))}
+          defaultScouter={account.adSoyad}
+          lockedScouter
+          account={account}
+          onAuth={setAccount}
+          onPickSpace={pickSpace}
+          onBack={account.spaces.length ? () => setLegacyPick(false) : null}
+        />
+      </>
     );
   const space = account.spaces.find((x) => x.roomId === account.active) || account.spaces[0];
-  if (!session && !space) return <SpacesPanel first auth={account} onAuth={setAccount} onPick={pickSpace} onLegacy={() => setLegacyPick(true)} />;
+  if (!session && !space)
+    return (
+      <>
+        {banner}
+        <SpacesPanel first auth={account} onAuth={setAccount} onPick={pickSpace} onLegacy={() => setLegacyPick(true)} />
+      </>
+    );
   const current = session || sessionFor(account, space);
   return (
+    <>
+    {banner}
     <Room
       key={current.roomId}
       session={current}
@@ -162,6 +216,7 @@ export default function App() {
       onLegacy={() => setLegacyPick(true)}
       onSignOut={signOut}
     />
+    </>
   );
 }
 
@@ -172,7 +227,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   const space = session.space || null; // null = eski (v1) oda
   const myTeam = account.spaces.find((x) => x.kind === 'team') || null;
   const memberRecs = useMemo(() => allRecords.filter((r) => r.kind === 'member' && !r.removed), [allRecords]);
-  const participants = useMemo(() => allRecords.filter((r) => r.kind === 'participant'), [allRecords]);
+  const participants = useMemo(() => allRecords.filter((r) => r.kind === 'participant' && !r.removed), [allRecords]);
   const notes = useMemo(() => allRecords.filter((r) => r.kind === 'note'), [allRecords]);
   // Bu alandaki rolüm: takımda üyelik kaydı, ortak odada katılımcı (yönetici = mentör yetkisi)
   const rol =
@@ -649,7 +704,11 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
             {role === 'master' ? '🧠 Master' : '📝 Scouter'}
           </button>
           <button className="btn-ghost min-h-[44px] w-11 px-0" onClick={() => setShowPrefs((v) => !v)} title="Ayarlar" aria-label="Ayarlar">⚙</button>
-          <button className="btn-ghost min-h-[44px] px-3 text-sm" onClick={onLeave} title="Takım / ortak oda değiştir">⇄ Alan</button>
+          {space ? (
+            <button className="btn-ghost min-h-[44px] px-3 text-sm" onClick={onLeave} title="Takım / ortak oda değiştir">⇄ Alan</button>
+          ) : (
+            <button className="btn-ghost min-h-[44px] px-3 text-sm" onClick={onLegacy} title="Turnuva odaları (V1) ekranına dön">🏟 Odalar</button>
+          )}
         </div>
         <div className="mt-2 flex items-center gap-2">
           <button className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs" onClick={() => SHOW_SYNC_SETTINGS && setShowSettings((v) => !v)}>
@@ -765,8 +824,11 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
               if (m) await pushRecord({ ...m, role, updatedAt: new Date().toISOString() });
               runSync();
             }}
-            onRemoveMember={async (userId) => {
-              const m = memberRecs.find((x) => x.userId === userId);
+            onRemoveMember={async (id) => {
+              const m =
+                space?.kind === 'shared'
+                  ? participants.find((x) => (x.teamNumber ? `team:${x.teamNumber}` : x.id) === id)
+                  : memberRecs.find((x) => x.userId === id);
               if (m) await pushRecord({ ...m, removed: true, updatedAt: new Date().toISOString() });
               runSync();
             }}

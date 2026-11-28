@@ -23,12 +23,25 @@ export function slugify(name) {
 
 /** Cache + kuyruktaki oda tanımları (henüz senkronize olmamış ortak odalar dahil) */
 export function knownRooms() {
-  const rooms = { ...loadCache().rooms };
+  const cache = loadCache();
+  const rooms = { ...cache.rooms };
   for (const op of loadQueue()) if (op.type === 'room' && !rooms[op.room.id]) rooms[op.room.id] = op.room;
+  for (const op of loadQueue()) if (op.type === 'roomDelete') delete rooms[op.roomId];
+  for (const id of Object.keys(cache.deletedRooms || {})) if (!loadQueue().some((o) => o.type === 'room' && o.room.id === id)) delete rooms[id];
   return rooms;
 }
 
-export function joinPublic(name, scouter) {
+/** V1 ortak (turnuva) odasını herkes için siler – yalnızca odayı oluşturan hesap */
+export function canDeletePublic(room, account) {
+  if (!room || room.type !== 'public' || room.id.startsWith('pub:sys-') || room.id === 'pub:team-accounts') return false;
+  return room.createdById ? room.createdById === account.userId : room.createdBy === account.adSoyad;
+}
+export function deletePublicRoom(room, account) {
+  if (!canDeletePublic(room, account)) throw new Error('Bu odayı yalnızca oluşturan kişi silebilir');
+  enqueue({ type: 'roomDelete', roomId: room.id, by: account.adSoyad, at: new Date().toISOString() });
+}
+
+export function joinPublic(name, scouter, createdById = null) {
   const slug = slugify(name);
   if (!slug) throw new Error('Geçerli bir oda adı girin');
   const id = `pub:${slug}`;
@@ -38,7 +51,7 @@ export function joinPublic(name, scouter) {
     enqueue({
       type: 'room',
       by: scouter,
-      room: { id, name: name.trim(), type: 'public', createdAt: new Date().toISOString(), createdBy: scouter },
+      room: { id, name: name.trim(), type: 'public', createdAt: new Date().toISOString(), createdBy: scouter, ...(createdById ? { createdById } : {}) },
     });
   }
   return { scouter, roomId: id, roomName: room?.name || name.trim(), type: 'public' };

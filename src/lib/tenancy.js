@@ -191,6 +191,8 @@ export async function joinWithCode(auth, rawCode) {
   if (!key) throw new Error('Kod geçersiz');
   const now = new Date().toISOString();
   const myTeam = auth.spaces.find((s) => s.kind === 'team');
+  const myId = shared ? (myTeam ? `part:${myTeam.teamNumber}` : `part:${auth.userId}`) : `member:${auth.userId}`;
+  if (await isRemoved(roomId, key, myId)) throw new Error(shared ? 'Bu odadan yönetici tarafından çıkarıldınız' : 'Bu takımdan mentör tarafından çıkarıldınız');
   if (shared) {
     const pid = myTeam ? `part:${myTeam.teamNumber}` : `part:${auth.userId}`;
     await addEncRecord(roomId, key, { id: pid, kind: 'participant', teamNumber: myTeam?.teamNumber || null, teamName: myTeam?.teamName || auth.adSoyad, by: auth.adSoyad, role: 'member', joinedAt: now, updatedAt: now });
@@ -222,6 +224,57 @@ export async function createShared(auth, { name }) {
 
 /** Alanı yalnızca bu hesabın listesinden çıkarır (veri silinmez) */
 export const leaveSpace = (auth, roomId) => saveProfile({ ...auth, spaces: auth.spaces.filter((s) => s.roomId !== roomId), active: auth.active === roomId ? auth.spaces.find((s) => s.roomId !== roomId)?.roomId || null : auth.active });
+
+/* ---------------- silme / çıkarılma ---------------- */
+/** Şifreli üyelik/katılımcı kaydı "removed" mı? (id'ler açık metindir, içerik oda anahtarıyla çözülür) */
+async function isRemoved(roomId, key, recId) {
+  const it = latestItem(roomId, recId);
+  if (!it?.enc) return false;
+  try {
+    return !!(await decryptJSON(key, it.enc)).removed;
+  } catch {
+    return false;
+  }
+}
+const myRecId = (auth, space) => {
+  if (space.kind === 'team') return `member:${auth.userId}`;
+  const t = auth.spaces.find((s) => s.kind === 'team');
+  return t ? `part:${t.teamNumber}` : `part:${auth.userId}`;
+};
+
+/**
+ * Silinmiş odaları ve kişinin (veya takımının) çıkarıldığı alanları listeden düşürür.
+ * Döner: { auth, dropped: [ { name, reason } ] }
+ */
+export async function pruneSpaces(auth) {
+  const cache = loadCache();
+  const dropped = [];
+  const keep = [];
+  for (const s of auth.spaces) {
+    if (cache.deletedRooms?.[s.roomId]) {
+      dropped.push({ name: s.name, reason: 'oda silindi' });
+      continue;
+    }
+    if (await isRemoved(s.roomId, await importKey(s.key), myRecId(auth, s))) {
+      dropped.push({ name: s.name, reason: s.kind === 'team' ? 'takımdan çıkarıldınız' : 'odadan çıkarıldınız' });
+      continue;
+    }
+    keep.push(s);
+  }
+  if (!dropped.length) return { auth, dropped };
+  const next = { ...auth, spaces: keep, active: keep.some((s) => s.roomId === auth.active) ? auth.active : keep[0]?.roomId || null };
+  await saveProfile(next);
+  return { auth: next, dropped };
+}
+
+/** Ortak odayı HERKES İÇİN siler (yalnızca oda yöneticisi). Oda ve tüm kayıtları veri dosyasından kalkar. */
+export async function deleteSharedRoom(auth, space) {
+  if (space.kind !== 'shared' || space.role !== 'admin') throw new Error('Yalnızca odayı oluşturan yönetici silebilir');
+  enqueue({ type: 'roomDelete', roomId: space.roomId, by: auth.adSoyad, at: new Date().toISOString() });
+  const next = { ...auth, spaces: auth.spaces.filter((s) => s.roomId !== space.roomId) };
+  next.active = next.spaces.some((s) => s.roomId === auth.active) ? auth.active : next.spaces[0]?.roomId || null;
+  return saveProfile(next); // senkronizasyon tetiklenir; internet yoksa kuyrukta bekler
+}
 
 /** Ekranlar için oda oturumu (mevcut "özel oda oturumu" biçimi) */
 export function sessionFor(auth, space) {

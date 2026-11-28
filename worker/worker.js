@@ -82,6 +82,10 @@ function validateOps(ops) {
   if (!Array.isArray(ops) || !ops.length) throw new HttpError(400, 'ops boş');
   if (ops.length > MAX_OPS) throw new HttpError(413, `Tek seferde en fazla ${MAX_OPS} işlem`);
   return ops.map((op) => {
+    if (op?.type === 'roomDelete') {
+      if (!ROOM_ID.test(op.roomId) || op.roomId.startsWith('pub:sys-') || op.roomId === 'pub:team-accounts') throw new HttpError(400, 'Bu oda silinemez');
+      return { type: 'roomDelete', roomId: op.roomId, at: new Date().toISOString(), by: typeof op.by === 'string' ? op.by.slice(0, 80) : null };
+    }
     if (op?.type === 'room') {
       const r = op.room;
       if (!r || !ROOM_ID.test(r.id) || !isStr(r.name, 80) || !['public', 'private'].includes(r.type)) throw new HttpError(400, 'Geçersiz oda');
@@ -103,20 +107,28 @@ function validateOps(ops) {
 
 /* ------------------------------ birleştirme ------------------------------ */
 const emptyDB = () => ({ schemaVersion: 2, app: 'ftc-biobuzz-2026', updatedAt: null, rooms: {}, records: {} });
-const normalize = (d) => ({ ...emptyDB(), ...(d || {}), rooms: { ...(d?.rooms || {}) }, records: { ...(d?.records || {}) } });
+const normalize = (d) => ({ ...emptyDB(), ...(d || {}), rooms: { ...(d?.rooms || {}) }, records: { ...(d?.records || {}) }, deletedRooms: { ...(d?.deletedRooms || {}) } });
 
 function applyOps(db, ops) {
   const next = normalize(structuredClone(db));
   let applied = 0;
   for (const op of ops) {
+    if (op.type === 'roomDelete') {
+      if (next.rooms[op.roomId] || next.records[op.roomId]) applied++;
+      delete next.rooms[op.roomId];
+      delete next.records[op.roomId];
+      next.deletedRooms[op.roomId] = { at: op.at, by: op.by };
+      continue;
+    }
     if (op.type === 'room') {
+      delete next.deletedRooms[op.room.id];
       if (!next.rooms[op.room.id]) {
         next.rooms[op.room.id] = op.room;
         applied++;
       }
       next.records[op.room.id] ||= [];
     } else {
-      if (!next.rooms[op.roomId]) continue; // var olmayan odaya kayıt yazılamaz
+      if (!next.rooms[op.roomId] || next.deletedRooms[op.roomId]) continue; // var olmayan / silinmiş odaya kayıt yazılamaz
       const arr = (next.records[op.roomId] ||= []);
       const i = arr.findIndex((r) => r.id === op.item.id);
       if (i < 0) arr.push(op.item), applied++;

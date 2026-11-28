@@ -397,6 +397,11 @@ function Members({ roster, space, auth, onSetRole, onRemoveMember, flash }) {
             <span className="min-w-0 flex-1 truncate">
               <b>{m.adSoyad}</b> <span className="text-xs text-muted">{m.rol === 'mentor' ? (shared ? 'Yönetici' : 'Mentör') : shared ? 'Katılımcı' : 'Üye'}</span>
             </span>
+            {shared && auth.rol === 'mentor' && m.id !== auth.memberId && (
+              <button className="text-xs text-bad underline" onClick={() => confirm(`${m.adSoyad} odadan çıkarılsın mı? Takımın kullanıcılarının listesinden oda silinir.`) && (onRemoveMember(m.id), flash('Takım odadan çıkarıldı'))}>
+                Çıkar
+              </button>
+            )}
             {!shared && m.id !== auth.userId && (
               <>
                 <button className="text-xs text-accent underline" onClick={() => onSetRole(m.id, m.rol === 'mentor' ? 'member' : 'mentor')}>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { createShared, createTeam, joinWithCode, leaveSpace } from '../lib/tenancy.js';
+import { createShared, createTeam, deleteSharedRoom, joinWithCode, leaveSpace } from '../lib/tenancy.js';
 
 /**
  * Alan yönetimi: takım oluştur (mentör/kaptan) · davet koduyla takıma katıl · ortak oda oluştur/katıl ·
@@ -54,9 +54,22 @@ export default function SpacesPanel({ auth, onAuth, onPick, onLegacy, onClose, f
         </div>
       )}
       {!first && (
-        <button className="justify-self-end text-[11px] text-muted underline" onClick={() => confirm(`“${s.name}” listenizden çıkarılsın mı? (Veri silinmez; kodla tekrar katılabilirsiniz)`) && run(() => leaveSpace(auth, s.roomId))}>
-          Listeden çıkar
-        </button>
+        <div className="flex items-center justify-end gap-3">
+          {s.kind === 'shared' && s.role === 'admin' && (
+            <button
+              className="text-[11px] font-bold text-bad underline"
+              onClick={() => {
+                const a = prompt(`“${s.name}” odası ve İÇİNDEKİ TÜM VERİ herkes için kalıcı olarak silinecek. Onaylamak için SİL yazın:`);
+                if ((a || '').trim().toLocaleUpperCase('tr') === 'SİL') run(() => deleteSharedRoom(auth, s));
+              }}
+            >
+              🗑 Odayı herkes için sil
+            </button>
+          )}
+          <button className="text-[11px] text-muted underline" onClick={() => confirm(`“${s.name}” listenizden çıkarılsın mı? (Veri silinmez; kodla tekrar katılabilirsiniz)`) && run(() => leaveSpace(auth, s.roomId))}>
+            Listeden çıkar
+          </button>
+        </div>
       )}
     </div>
   );
@@ -78,7 +91,11 @@ export default function SpacesPanel({ auth, onAuth, onPick, onLegacy, onClose, f
             <button className="btn-ghost min-h-[52px] text-sm" onClick={() => setView('shared')}>🤝 Ortak Oda Oluştur</button>
             {!teams.length && <button className="btn-primary col-span-2 min-h-[52px] text-sm" onClick={() => setView('team')}>🏁 Takım Oluştur</button>}
           </div>
-          {onLegacy && <button className="text-xs text-muted underline" onClick={onLegacy}>Eski (v1) turnuva odası aç</button>}
+          {onLegacy && (
+            <button className="btn-ghost min-h-[48px] text-sm" onClick={onLegacy}>
+              🏟 Turnuva Odaları (V1) · oda kodu · kodsuz giriş
+            </button>
+          )}
         </>
       )}
 

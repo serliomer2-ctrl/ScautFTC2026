@@ -43,7 +43,7 @@ const write = (k, v) => {
 };
 
 export const emptyDB = () => ({ schemaVersion: 2, app: 'ftc-biobuzz-2026', updatedAt: null, rooms: {}, records: {} });
-const normalize = (d) => ({ ...emptyDB(), ...(d || {}), rooms: { ...(d?.rooms || {}) }, records: { ...(d?.records || {}) } });
+const normalize = (d) => ({ ...emptyDB(), ...(d || {}), rooms: { ...(d?.rooms || {}) }, records: { ...(d?.records || {}) }, deletedRooms: { ...(d?.deletedRooms || {}) } });
 
 export const loadCache = () => normalize(read(K.cache, null));
 export const loadQueue = () => read(K.queue, []);
@@ -68,14 +68,28 @@ export function enqueue(op) {
 }
 
 /** Kuyruktaki işlemleri bir veritabanı kopyasına uygular (saf fonksiyon). */
+/** Sistem odaları hiçbir koşulda silinemez */
+const PROTECTED_ROOMS = new Set(['pub:sys-users', 'pub:team-accounts']);
+
 export function applyOps(db, ops) {
   const next = normalize(structuredClone(db));
   for (const op of ops) {
+    if (op.type === 'roomDelete') {
+      // Odayı ve tüm kayıtlarını kaldır; id "silinmişler" listesine girer ki kuyrukta kalmış eski kayıtlar odayı geri getirmesin
+      if (PROTECTED_ROOMS.has(op.roomId)) continue;
+      delete next.rooms[op.roomId];
+      delete next.records[op.roomId];
+      next.deletedRooms[op.roomId] = { at: op.at || new Date().toISOString(), by: op.by || null };
+      continue;
+    }
     if (op.type === 'room') {
+      delete next.deletedRooms[op.room.id]; // aynı adla bilinçli olarak yeniden açılan oda
+
       // İlk oluşturan kazanır: var olan oda (özellikle özel odanın anahtarı) asla ezilmez
       if (!next.rooms[op.room.id]) next.rooms[op.room.id] = op.room;
       next.records[op.room.id] ||= [];
     } else if (op.type === 'record') {
+      if (next.deletedRooms[op.roomId]) continue; // silinmiş odaya gecikmiş kayıt yazılmaz
       const arr = (next.records[op.roomId] ||= []);
       const i = arr.findIndex((r) => r.id === op.item.id);
       if (i < 0) arr.push(op.item);

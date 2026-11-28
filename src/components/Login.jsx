@@ -1,15 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { createPrivate, joinPrivate, joinPublic, knownRooms } from '../lib/rooms.js';
-import { loadRepo, loadToken, pullOnly, saveRepo, saveToken, testConnection } from '../lib/store.js';
+import { canDeletePublic, deletePublicRoom, joinPublic, knownRooms } from '../lib/rooms.js';
+import { joinWithCode } from '../lib/tenancy.js';
+import { loadRepo, loadToken, pullOnly, saveRepo, saveToken, syncNow, testConnection } from '../lib/store.js';
 import { Field, Segmented } from './ui.jsx';
 import { SHOW_SYNC_SETTINGS } from '../config.js';
 
-export default function Login({ onEnter, defaultScouter = '', lockedScouter = false }) {
+/**
+ * V1 / Turnuva odaları ekranı
+ *  - 🌐 Turnuva Odası: ada göre herkese açık ortak oda (v1 davranışı aynen)
+ *  - 🔑 Oda Kodu: mentörün / oda yöneticisinin oluşturduğu kodla (ROOM-… veya takım davet kodu) giriş
+ *  - Hesabımın odaları: bu hesapla bir kez kodla girilen odalara KODSUZ geçiş. Yönetici/mentör çıkardıysa
+ *    ya da oda silindiyse liste otomatik güncellenir (App → pruneSpaces).
+ *  - Ad+şifre ile "özel takım odası" girişi kaldırıldı (yerini oda kodu aldı).
+ */
+export default function Login({ onEnter, defaultScouter = '', lockedScouter = false, account, onAuth, onPickSpace, onBack }) {
   const [scouter, setScouter] = useState(defaultScouter);
   const [mode, setMode] = useState('public');
-  const [privMode, setPrivMode] = useState('join');
   const [roomName, setRoomName] = useState('');
-  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [rooms, setRooms] = useState(knownRooms);
@@ -19,21 +27,26 @@ export default function Login({ onEnter, defaultScouter = '', lockedScouter = fa
     pullOnly().then(() => setRooms(knownRooms())).catch(() => {});
   }, []);
 
-  // Sistem odaları (takım hesapları) listede gösterilmez
+  // Sistem odaları listede gösterilmez
   const publicRooms = Object.values(rooms).filter((r) => r.type === 'public' && r.id !== 'pub:team-accounts' && !r.id.startsWith('pub:sys-'));
+  const mySpaces = [...(account?.spaces || [])].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'shared' ? -1 : 1));
 
   async function submit(e) {
     e.preventDefault();
     setError('');
     if (!scouter.trim()) return setError('Gözlemci adınızı girin');
-    if (!roomName.trim()) return setError('Oda adını girin');
     setBusy(true);
     try {
-      let s;
-      if (mode === 'public') s = joinPublic(roomName, scouter.trim());
-      else if (privMode === 'create') s = await createPrivate(roomName, password, scouter.trim());
-      else s = await joinPrivate(roomName, password, scouter.trim());
-      onEnter(s);
+      if (mode === 'public') {
+        if (!roomName.trim()) throw new Error('Oda adını girin');
+        onEnter(joinPublic(roomName, scouter.trim(), account?.userId || null));
+      } else {
+        if (!account) throw new Error('Kodla giriş için hesap gerekli');
+        if (code.trim().length < 8) throw new Error('Oda kodunu girin');
+        const next = await joinWithCode(account, code);
+        onAuth(next);
+        onPickSpace(next.active);
+      }
     } catch (err) {
       setError(err.message || String(err));
     } finally {
@@ -41,13 +54,43 @@ export default function Login({ onEnter, defaultScouter = '', lockedScouter = fa
     }
   }
 
+  function remove(room) {
+    const answer = prompt(`“${room.name}” odası ve İÇİNDEKİ TÜM KAYITLAR herkes için silinecek. Onaylamak için SİL yazın:`);
+    if ((answer || '').trim().toLocaleUpperCase('tr') !== 'SİL') return;
+    try {
+      deletePublicRoom(room, account);
+      setRooms(knownRooms());
+      if (roomName === room.name) setRoomName('');
+      syncNow().catch(() => {});
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 px-4 py-8">
       <div className="text-center">
-        <img src="./logo.webp" alt="Qubitrobotics #37677 logosu" className="mx-auto h-28 w-28 rounded-3xl shadow-lg" />
-        <h1 className="mt-3 text-3xl font-extrabold">Biobuzz Scout</h1>
-        <p className="text-muted">Qubitrobotics · #37677 · FTC 2026</p>
+        <img src="./logo.webp" alt="Biobuzz Scout logosu" className="mx-auto h-24 w-24 rounded-3xl shadow-lg" />
+        <h1 className="mt-3 text-3xl font-extrabold">Turnuva Odaları</h1>
+        <p className="text-muted">V1 ortak odalar · oda kodu · hesabımın odaları</p>
       </div>
+
+      {mySpaces.length > 0 && onPickSpace && (
+        <section className="card grid gap-2">
+          <h2 className="font-bold">🔓 Hesabımın odaları <span className="text-xs font-normal text-muted">(kodsuz giriş)</span></h2>
+          {mySpaces.map((s) => (
+            <button key={s.roomId} type="button" className="flex items-center gap-3 rounded-2xl border-2 border-line bg-raised p-3 text-left active:scale-[0.98]" onClick={() => onPickSpace(s.roomId)}>
+              <span className="text-2xl">{s.kind === 'team' ? '🏠' : '🤝'}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-extrabold">{s.name}</span>
+                <span className="text-xs text-muted">{s.kind === 'team' ? 'Takımım' : s.role === 'admin' ? 'Ortak oda · Yönetici' : 'Ortak oda'}</span>
+              </span>
+              <span className="text-muted">›</span>
+            </button>
+          ))}
+          <p className="text-[11px] text-muted">Bir odadan çıkarılırsanız veya oda silinirse buradan otomatik kalkar.</p>
+        </section>
+      )}
 
       <form onSubmit={submit} className="card grid gap-4">
         <Field label="Gözlemci (Scouter) Adı">
@@ -64,56 +107,45 @@ export default function Login({ onEnter, defaultScouter = '', lockedScouter = fa
 
         <Segmented
           options={[
-            { value: 'public', label: '🌐 Ortak Oda' },
-            { value: 'private', label: '🔒 Takım Odası' },
+            { value: 'public', label: '🌐 Turnuva Odası' },
+            { value: 'code', label: '🔑 Oda Kodu' },
           ]}
           value={mode}
           onChange={(v) => v && (setMode(v), setError(''))}
         />
 
-        {mode === 'private' && (
-          <Segmented
-            options={[
-              { value: 'join', label: 'Giriş Yap' },
-              { value: 'create', label: 'Yeni Oda Oluştur' },
-            ]}
-            value={privMode}
-            onChange={(v) => v && setPrivMode(v)}
-          />
-        )}
-
-        <Field
-          label={mode === 'public' ? 'Turnuva / Oda Adı' : 'Takım Odası Adı'}
-          hint={mode === 'public' ? 'Yoksa otomatik oluşturulur. Ortak oda verisi depodaki herkes tarafından görülebilir.' : undefined}
-        >
-          <input className="input" value={roomName} onChange={(e) => setRoomName(e.target.value)} placeholder={mode === 'public' ? 'örn. İstanbul Regional' : 'örn. Takım 23456'} />
-        </Field>
-
-        {mode === 'public' && publicRooms.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {publicRooms.map((r) => (
-              <button type="button" key={r.id} className="rounded-full border border-line bg-raised px-3 py-2 text-sm" onClick={() => setRoomName(r.name)}>
-                {r.name}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {mode === 'private' && (
-          <Field
-            label="Oda Şifresi"
-            hint={privMode === 'create' ? 'Kayıtlar bu şifreyle uçtan uca şifrelenir. Şifre unutulursa veri kurtarılamaz!' : undefined}
-          >
-            <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={privMode === 'create' ? 'new-password' : 'current-password'} />
+        {mode === 'public' ? (
+          <>
+            <Field label="Turnuva / Oda Adı" hint="Yoksa otomatik oluşturulur. Bu odaların verisi depodaki herkes tarafından görülebilir.">
+              <input className="input" value={roomName} onChange={(e) => setRoomName(e.target.value)} placeholder="örn. İstanbul Regional" />
+            </Field>
+            {publicRooms.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {publicRooms.map((r) => (
+                  <span key={r.id} className="flex items-center overflow-hidden rounded-full border border-line bg-raised text-sm">
+                    <button type="button" className="px-3 py-2" onClick={() => setRoomName(r.name)}>{r.name}</button>
+                    {account && canDeletePublic(r, account) && (
+                      <button type="button" className="border-l border-line px-2 py-2 text-bad" onClick={() => remove(r)} aria-label={`${r.name} odasını sil`} title="Odayı herkes için sil">🗑</button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <Field label="Oda kodu" hint="Mentörünüzün / oda yöneticisinin verdiği kod (ROOM-… ya da takım davet kodu). Bir kez girdikten sonra oda “Hesabımın odaları” listesinde kalır.">
+            <input className="input text-center font-mono text-xl font-bold uppercase tracking-wider" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ROOM-7K4Q2M" autoCapitalize="characters" />
           </Field>
         )}
 
         {error && <p className="rounded-xl bg-bad/15 p-3 text-sm font-semibold text-bad">{error}</p>}
 
         <button className="btn-primary min-h-[56px] text-lg" disabled={busy}>
-          {busy ? '⏳ Bekleyin…' : mode === 'private' && privMode === 'create' ? 'Odayı Oluştur' : 'Odaya Gir'}
+          {busy ? '⏳ Bekleyin…' : mode === 'code' ? 'Kodla Gir' : 'Odaya Gir'}
         </button>
       </form>
+
+      {onBack && <button className="text-sm text-muted underline" onClick={onBack}>← Alanlarıma dön</button>}
 
       {SHOW_SYNC_SETTINGS && <SyncSettings open={showSettings} setOpen={setShowSettings} onSaved={() => pullOnly().then(() => setRooms(knownRooms())).catch(() => {})} />}
     </div>
