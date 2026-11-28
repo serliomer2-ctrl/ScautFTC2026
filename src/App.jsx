@@ -25,7 +25,11 @@ import Report from './components/Report.jsx';
 import { averageRecords, resolvedForStats } from './lib/consensus.js';
 import AuthScreen from './components/AuthScreen.jsx';
 import TasksHub from './components/Tasks.jsx';
-import { cachedRoster, loadAuth, loadRoster, logout as authLogout, refreshAuth, resetAccount } from './lib/auth.js';
+import { loadAuth, refreshProfile, sessionFor, setActive, signOut as tenantSignOut } from './lib/tenancy.js';
+import SpacesPanel from './components/SpacesPanel.jsx';
+import ShareToRoom, { SharedPicklists } from './components/ShareToRoom.jsx';
+import HeatMap from './components/HeatMap.jsx';
+import { pullOnly } from './lib/store.js';
 import { taskProgress } from './lib/tasks.js';
 import { cachedEvent } from './lib/ftcscout.js';
 import { exportPitCSV } from './lib/exportExtra.js';
@@ -90,26 +94,22 @@ export default function App() {
     if (!p.uiV) Object.assign(p, { theme: 'oled', uiV: 3 });
     return p;
   });
-  const [session, setSession] = useState(loadSession);
-  // Faz 6: kimlik. Oturum cihazda kalır (internetsiz de geçerli); liste güncellenince ad/rol tazelenir.
-  const [auth, setAuth] = useState(() => refreshAuth(loadAuth(), cachedRoster()));
-  const [roster, setRoster] = useState(cachedRoster);
+  // Faz 7: serbest kayıtlı hesap + alanlar (takım / ortak oda). Eski (v1) oda oturumu yalnızca "legacy" ise kullanılır.
+  const [account, setAccount] = useState(loadAuth);
+  const [session, setSession] = useState(() => {
+    const s = loadSession();
+    return s?.legacy ? s : null;
+  });
+  const [legacyPick, setLegacyPick] = useState(false);
+  // Başka cihazda katılınan alanları getir (internet varsa)
   useEffect(() => {
-    loadRoster()
-      .then((r) => {
-        setRoster(r);
-        setAuth((a) => refreshAuth(a, r));
-      })
+    if (!account) return;
+    pullOnly()
+      .then(() => refreshProfile(account))
+      .then((a) => a !== account && setAccount(a))
       .catch(() => {});
-  }, []);
-  // Gözlemci adı artık hesaptan gelir: açık oda oturumundaki ad hesap adıyla eşitlenir (eski kayıtlara dokunulmaz)
-  useEffect(() => {
-    if (auth && session && session.scouter !== auth.adSoyad) {
-      const s = { ...session, scouter: auth.adSoyad };
-      saveSession(s);
-      setSession(s);
-    }
-  }, [auth, session]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account?.userId]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = prefs.theme;
@@ -129,20 +129,84 @@ export default function App() {
   };
 
   const signOut = () => {
-    authLogout();
-    setAuth(null);
+    tenantSignOut();
+    setAccount(null);
     leave();
   };
+  const pickSpace = (roomId) => {
+    leave(); // eski oda oturumundan çık
+    setLegacyPick(false);
+    setAccount((a) => setActive(a, roomId));
+  };
 
-  if (!auth) return <AuthScreen onAuth={(a) => (setAuth(a), loadRoster().then(setRoster, () => {}))} />;
-  if (!session) return <Login onEnter={enter} defaultScouter={auth.adSoyad} lockedScouter />;
-  return <Room key={session.roomId} session={session} prefs={prefs} setPrefs={setPrefs} onLeave={leave} auth={auth} roster={roster} onSignOut={signOut} />;
+  if (!account) return <AuthScreen onAuth={setAccount} />;
+  if (legacyPick)
+    return (
+      <div>
+        <Login onEnter={(s) => (enter({ ...s, legacy: true }), setLegacyPick(false))} defaultScouter={account.adSoyad} lockedScouter />
+        <button className="mx-auto -mt-4 mb-8 block text-sm text-muted underline" onClick={() => setLegacyPick(false)}>← Alanlarıma dön</button>
+      </div>
+    );
+  const space = account.spaces.find((x) => x.roomId === account.active) || account.spaces[0];
+  if (!session && !space) return <SpacesPanel first auth={account} onAuth={setAccount} onPick={pickSpace} onLegacy={() => setLegacyPick(true)} />;
+  const current = session || sessionFor(account, space);
+  return (
+    <Room
+      key={current.roomId}
+      session={current}
+      prefs={prefs}
+      setPrefs={setPrefs}
+      account={account}
+      setAccount={setAccount}
+      onPick={pickSpace}
+      onLegacy={() => setLegacyPick(true)}
+      onSignOut={signOut}
+    />
+  );
 }
 
-function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
+function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy, onSignOut }) {
   const [allRecords, setRecords] = useState([]);
-  // Oda listesinde maç kayıtları + pit kayıtları (kind: 'pit') birlikte durur
-  const records = useMemo(() => allRecords.filter((r) => r.kind !== 'pit' && r.kind !== 'task'), [allRecords]);
+  // Oda listesi: maç kayıtları (kind yok) + pit / görev / üyelik / katılımcı / paylaşılan not kayıtları
+  const records = useMemo(() => allRecords.filter((r) => !r.kind), [allRecords]);
+  const space = session.space || null; // null = eski (v1) oda
+  const myTeam = account.spaces.find((x) => x.kind === 'team') || null;
+  const memberRecs = useMemo(() => allRecords.filter((r) => r.kind === 'member' && !r.removed), [allRecords]);
+  const participants = useMemo(() => allRecords.filter((r) => r.kind === 'participant'), [allRecords]);
+  const notes = useMemo(() => allRecords.filter((r) => r.kind === 'note'), [allRecords]);
+  // Bu alandaki rolüm: takımda üyelik kaydı, ortak odada katılımcı (yönetici = mentör yetkisi)
+  const rol =
+    space?.kind === 'team'
+      ? memberRecs.find((m) => m.userId === account.userId)?.role || space.role
+      : space?.kind === 'shared'
+        ? (participants.find((x) => myTeam && x.teamNumber === myTeam.teamNumber)?.role || space.role) === 'admin'
+          ? 'mentor'
+          : 'member'
+        : 'member';
+  // Görev sistemi için kimlik: ortak odada görevler TAKIMLARA atanır
+  const auth = {
+    memberId: space?.kind === 'shared' ? (myTeam ? `team:${myTeam.teamNumber}` : account.userId) : account.userId,
+    userId: account.userId,
+    adSoyad: account.adSoyad,
+    rol: rol === 'mentor' ? 'mentor' : 'member',
+    gitHub: '',
+  };
+  const roster = useMemo(
+    () => ({
+      members:
+        space?.kind === 'shared'
+          ? participants.map((x) => ({ id: x.teamNumber ? `team:${x.teamNumber}` : x.id, adSoyad: x.teamNumber ? `#${x.teamNumber} ${x.teamName}` : x.teamName, rol: x.role === 'admin' ? 'mentor' : 'member', teamNumber: x.teamNumber }))
+          : memberRecs.map((m) => ({ id: m.userId, adSoyad: m.adSoyad, rol: m.role })),
+    }),
+    [space, participants, memberRecs],
+  );
+  const [showSpaces, setShowSpaces] = useState(false);
+  // "Bizim takım" (picklist / ittifak / program vurgusu) varsayılanı: kullanıcının takım alanı (bir kez; sonra elle değiştirilebilir)
+  useEffect(() => {
+    if (myTeam && prefs.myTeamFor !== myTeam.roomId) setPrefs((p) => ({ ...p, myTeam: myTeam.teamNumber, myTeamFor: myTeam.roomId }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myTeam?.roomId]);
+  const onLeave = () => setShowSpaces((v) => !v);
   // Faz 6: mentör görevleri (oda kayıtlarında kind: 'task')
   const tasks = useMemo(() => allRecords.filter((r) => r.kind === 'task'), [allRecords]);
   const pitRecords = useMemo(() => allRecords.filter((r) => r.kind === 'pit'), [allRecords]);
@@ -323,8 +387,10 @@ function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
       roomId: session.roomId,
       // Düzenlenen eski kayıtta orijinal gözlemci korunur; yeni kayıtta giriş yapan kullanıcı yazılır
       scouter: isEditing ? rec.scouter || auth.adSoyad : auth.adSoyad,
-      scouterId: isEditing ? rec.scouterId || null : auth.memberId,
+      scouterId: isEditing ? rec.scouterId || null : auth.userId,
       scouterRole: isEditing ? rec.scouterRole || null : auth.rol,
+      // Faz 7: hangi takımın gözlemcisi (ortak odada birleştirme / iş bölümü için)
+      ...(isEditing ? {} : myTeam ? { scoutTeam: { number: myTeam.teamNumber, name: myTeam.teamName }, teamCode: myTeam.roomId } : {}),
       createdAt: rec.createdAt || now,
       updatedAt: now,
     };
@@ -344,7 +410,9 @@ function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
     return clean;
   }
 
+  const foreign = (r) => space?.kind === 'shared' && r.scoutTeam?.number && myTeam && r.scoutTeam.number !== myTeam.teamNumber;
   function edit(r) {
+    if (foreign(r)) return flash(`Bu kayıt #${r.scoutTeam.number} takımına ait – yalnızca o takım düzenleyebilir`, 'error');
     resetHistory();
     setRec(structuredClone(r));
     setErrors({});
@@ -353,6 +421,7 @@ function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
   }
 
   async function remove(r) {
+    if (foreign(r)) return flash(`Bu kayıt #${r.scoutTeam.number} takımına ait – yalnızca o takım silebilir`, 'error');
     if (!confirm(`#${r.match.teamNumber} – Maç ${r.match.matchNumber} silinsin mi? (Odadaki herkes için silinir)`)) return;
     // Silme = "tombstone": diğer cihazlardaki eski kopya geri gelmesin diye silindi işaretli yeni sürüm
     await pushRecord({ id: r.id, roomId: session.roomId, deleted: true, updatedAt: new Date().toISOString() });
@@ -476,7 +545,7 @@ function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
   }
 
   async function savePit(p) {
-    p = { ...p, scouter: p.scouterId ? p.scouter : auth.adSoyad, scouterId: p.scouterId || auth.memberId };
+    p = { ...p, scouter: p.scouterId ? p.scouter : auth.adSoyad, scouterId: p.scouterId || auth.userId, ...(myTeam && !p.scoutTeam ? { scoutTeam: { number: myTeam.teamNumber, name: myTeam.teamName } } : {}) };
     await pushRecord(p);
     flash(`#${p.team.number} pit kaydı kaydedildi ✓`);
     runSync();
@@ -561,7 +630,7 @@ function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
           <img src="./logo.webp" alt="Qubitrobotics logosu" className="h-10 w-10 shrink-0 rounded-xl" />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-base font-extrabold leading-tight sm:text-lg">
-              {session.type === 'private' ? '🔒' : '🌐'} {session.roomName}
+              {space ? (space.kind === 'team' ? '🏠' : '🤝') : session.type === 'private' ? '🔒' : '🌐'} {session.roomName}
             </h1>
             <p className="truncate text-xs text-muted">
               {auth.rol === 'mentor' ? '🧑‍🏫' : '👤'} {auth.adSoyad} · {records.length} kayıt · {stats.length} takım
@@ -580,7 +649,7 @@ function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
             {role === 'master' ? '🧠 Master' : '📝 Scouter'}
           </button>
           <button className="btn-ghost min-h-[44px] w-11 px-0" onClick={() => setShowPrefs((v) => !v)} title="Ayarlar" aria-label="Ayarlar">⚙</button>
-          <button className="btn-ghost min-h-[44px] px-3 text-sm" onClick={onLeave} title="Odadan çık">Çık</button>
+          <button className="btn-ghost min-h-[44px] px-3 text-sm" onClick={onLeave} title="Takım / ortak oda değiştir">⇄ Alan</button>
         </div>
         <div className="mt-2 flex items-center gap-2">
           <button className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs" onClick={() => SHOW_SYNC_SETTINGS && setShowSettings((v) => !v)}>
@@ -594,6 +663,15 @@ function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
         {sync.error && <p className="mt-1 text-xs text-bad">{sync.error}</p>}
       </header>
 
+      {showSpaces && (
+        <SpacesPanel
+          auth={account}
+          onAuth={setAccount}
+          onPick={(id) => (setShowSpaces(false), onPick(id))}
+          onLegacy={onLegacy}
+          onClose={() => setShowSpaces(false)}
+        />
+      )}
       {showPrefs && <PrefsPanel prefs={prefs} setPrefs={setPrefs} onClose={() => setShowPrefs(false)} auth={auth} onSignOut={onSignOut} />}
 
       {SHOW_SYNC_SETTINGS && showSettings && (
@@ -681,7 +759,17 @@ function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
             session={session}
             onSaveTask={saveTask}
             onDeleteTask={deleteTask}
-            onResetAccount={(id) => (resetAccount(id), runSync())}
+            space={space}
+            onSetRole={async (userId, role) => {
+              const m = memberRecs.find((x) => x.userId === userId);
+              if (m) await pushRecord({ ...m, role, updatedAt: new Date().toISOString() });
+              runSync();
+            }}
+            onRemoveMember={async (userId) => {
+              const m = memberRecs.find((x) => x.userId === userId);
+              if (m) await pushRecord({ ...m, removed: true, updatedAt: new Date().toISOString() });
+              runSync();
+            }}
             goTo={(t) => (setTab(t), window.scrollTo({ top: 0 }))}
             flash={flash}
           />
@@ -734,6 +822,7 @@ function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
             </div>
             <QRTransfer matchRecords={[...records, ...tasks]} pitRecords={pitRecords} scouter={session.scouter} onImport={importScanned} />
             <TextSync matchRecords={[...records, ...tasks]} pitRecords={pitRecords} session={session} onImport={importScanned} />
+            {space?.kind === 'team' && <ShareToRoom auth={account} team={space} records={records} pitRecords={pitRecords} flash={flash} />}
             {role === 'scouter' && <p className="-mb-2 text-sm font-semibold text-muted">Benim maçlarım</p>}
             <RecordList records={role === 'master' ? records : records.filter((r) => r.scouter === session.scouter)} onEdit={edit} onDelete={remove} filter={filter} setFilter={setFilter} />
           </div>
@@ -743,10 +832,11 @@ function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
           <TeamProfileCard t={stats.find((t) => t.num === selectedTeam)} pit={pitByTeam[selectedTeam]} onToggleAlert={togglePitAlert} scoring={prefs.scoring} />
         )}
         {tab === 'teams' && !selectedTeam && (
-          <div className="mb-3 grid grid-cols-2 gap-1 rounded-2xl bg-surface p-1">
+          <div className="mb-3 grid grid-cols-3 gap-1 rounded-2xl bg-surface p-1">
             {[
               ['list', '☰ Liste'],
               ['grid', '▦ Galeri'],
+              ['heat', '🔥 Isı'],
             ].map(([k, l]) => (
               <button key={k} onClick={() => setTeamsView(k)} className={`min-h-[44px] rounded-xl text-sm font-bold ${teamsView === k ? 'bg-accent text-accent-fg' : 'text-muted'}`}>
                 {l}
@@ -754,19 +844,22 @@ function Room({ session, prefs, setPrefs, onLeave, auth, roster, onSignOut }) {
             ))}
           </div>
         )}
-        {tab === 'teams' && !selectedTeam && teamsView === 'grid' ? (
+        {tab === 'teams' && !selectedTeam && teamsView === 'heat' ? (
+          <HeatMap records={records} />
+        ) : tab === 'teams' && !selectedTeam && teamsView === 'grid' ? (
           <Gallery stats={stats} pitRecords={pitRecords} scoring={prefs.scoring} onOpen={setSelectedTeam} />
         ) : (
           tab === 'teams' && <TeamsView stats={stats} selected={selectedTeam} setSelected={setSelectedTeam} />
         )}
 
         {tab === 'report' && (
-          <Report stats={stats} rawRecords={records} pitRecords={pitRecords} groups={consensus.groups} scoring={prefs.scoring} myTeam={prefs.myTeam} session={session} />
+          <Report stats={stats} rawRecords={records} pitRecords={pitRecords} groups={consensus.groups} scoring={prefs.scoring} myTeam={prefs.myTeam} session={session} team={myTeam ? { number: myTeam.teamNumber, name: myTeam.teamName } : null} />
         )}
 
         {tab === 'brief' && <Briefing stats={stats} pitByTeam={pitByTeam} myTeam={prefs.myTeam} />}
 
         {tab === 'picklist' && <Picklist stats={stats} roomId={session.roomId} myTeam={prefs.myTeam} pitByTeam={pitByTeam} scoring={prefs.scoring} />}
+        {tab === 'picklist' && space?.kind === 'shared' && <SharedPicklists notes={notes} stats={stats} />}
 
         {tab === 'alliance' && (
           <AllianceView
@@ -870,7 +963,7 @@ function PrefsPanel({ prefs, setPrefs, onClose, auth, onSignOut }) {
             <div className="truncate font-bold">{auth.adSoyad}</div>
             <div className="text-xs text-muted">{auth.rol === 'mentor' ? 'Mentör' : 'Üye'}{auth.gitHub ? ` · @${auth.gitHub}` : ''} · bu cihazda oturum açık</div>
           </div>
-          <button className="btn-danger min-h-[44px] px-3 text-sm" onClick={() => confirm('Hesaptan çıkılsın mı? Tekrar girişte PIN gerekir.') && onSignOut()}>Hesaptan Çık</button>
+          <button className="btn-danger min-h-[44px] px-3 text-sm" onClick={() => confirm('Hesaptan çıkılsın mı? Tekrar girişte şifre gerekir.') && onSignOut()}>Hesaptan Çık</button>
         </div>
       )}
       <div className="grid gap-2">

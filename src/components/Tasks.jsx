@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { FATIGUE_LIMIT, PRIORITY, STATIONS, consecutiveLoad, memberStats, taskProgress } from '../lib/tasks.js';
-import { accounts, makeInviteBlock } from '../lib/auth.js';
 import { Segmented } from './ui.jsx';
 
 /**
@@ -258,10 +257,11 @@ function NewTask({ roster, tasks, auth, session, onSaveTask, onDone, flash }) {
   const tired = load >= FATIGUE_LIMIT;
   const who = assignee === '*' ? 'Tüm takım (ortak havuz)' : members.find((m) => m.id === assignee)?.adSoyad;
   const stationLabel = STATIONS.find((s) => s.id === station)?.label;
+  const allRobots = station === 'all';
   const teamList = teams.split(/[\s,;]+/).map((x) => x.replace(/\D/g, '')).filter(Boolean);
   const autoTitle =
     type === 'match'
-      ? range && `Maç #${range.from}${range.to !== range.from ? `–#${range.to}` : ''} arası ${stationLabel} robotunu izle`
+      ? range && `Maç #${range.from}${range.to !== range.from ? `–#${range.to}` : ''} arası ${allRobots ? 'tüm maçları izle' : `${stationLabel} robotunu izle`}`
       : type === 'pit'
         ? teamList.length && `${teamList.join(', ')} garaj incelemesi${photo ? ' + fotoğraf' : ''}`
         : desc.slice(0, 80);
@@ -286,7 +286,7 @@ function NewTask({ roster, tasks, auth, session, onSaveTask, onDone, flash }) {
       createdBy: auth.adSoyad,
       createdAt: now,
       updatedAt: now,
-      match: type === 'match' ? { ...range, station } : null,
+      match: type === 'match' ? { ...range, station: allRobots ? null : station } : null,
       pit: type === 'pit' ? { teams: teamList, photo } : null,
       custom: type === 'custom' ? { description: desc.trim() } : null,
       manual: null,
@@ -323,7 +323,13 @@ function NewTask({ roster, tasks, auth, session, onSaveTask, onDone, flash }) {
             <label className="grid gap-1 text-sm"><span className="label mb-0">Maç #'dan</span><input className="input text-center text-xl font-bold" inputMode="numeric" value={from} onChange={(e) => (setFrom(e.target.value.replace(/\D/g, '')), setAckFatigue(false))} /></label>
             <label className="grid gap-1 text-sm"><span className="label mb-0">Maç #'a</span><input className="input text-center text-xl font-bold" inputMode="numeric" value={to} placeholder={from} onChange={(e) => (setTo(e.target.value.replace(/\D/g, '')), setAckFatigue(false))} /></label>
           </div>
-          <Segmented options={STATIONS.map((s) => ({ value: s.id, label: s.label }))} value={station} onChange={(v) => v && setStation(v)} cols={2} tone={(v) => (v.startsWith('red') ? 'border-red-alliance bg-red-alliance text-white' : 'border-blue-alliance bg-blue-alliance text-white')} />
+          <Segmented
+            options={[...STATIONS.map((s) => ({ value: s.id, label: s.label })), { value: 'all', label: 'Tüm robotlar' }]}
+            value={station}
+            onChange={(v) => v && setStation(v)}
+            cols={2}
+            tone={(v) => (v === 'all' ? 'border-accent bg-accent text-accent-fg' : v.startsWith('red') ? 'border-red-alliance bg-red-alliance text-white' : 'border-blue-alliance bg-blue-alliance text-white')}
+          />
           <p className="-mt-1 text-xs text-muted">Turnuva programı yüklüyse istasyondaki takım otomatik eşleşir; değilse yalnızca maç numarası kontrol edilir.</p>
         </>
       )}
@@ -358,33 +364,50 @@ function NewTask({ roster, tasks, auth, session, onSaveTask, onDone, flash }) {
   );
 }
 
-function Members({ roster, onResetAccount, flash }) {
-  const acc = accounts();
-  const [code, setCode] = useState('');
-  const [block, setBlock] = useState('');
+function Members({ roster, space, auth, onSetRole, onRemoveMember, flash }) {
+  const shared = space?.kind === 'shared';
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(space.code);
+      flash('Kod kopyalandı');
+    } catch {
+      flash('Kopyalanamadı – kodu elle seçin', 'error');
+    }
+  };
   return (
     <div className="grid gap-3">
+      {space?.code && (
+        <section className="card grid gap-2">
+          <h3 className="font-bold">{shared ? '🤝 Oda kodu' : '🔑 Takım davet kodu'}</h3>
+          <div className="flex items-center gap-2 rounded-xl bg-raised p-3">
+            <code className="flex-1 font-mono text-xl font-black tracking-wider">{space.code}</code>
+            <button className="btn-primary min-h-[44px] px-3 text-sm" onClick={copy}>Kopyala</button>
+          </div>
+          <p className="text-xs text-muted">
+            {shared
+              ? 'Diğer takımlar bu kodla “Kodla Katıl” ekranından odaya girer.'
+              : 'Üyeleriniz kayıt olduktan sonra “Kodla Katıl” ekranına bu kodu girer. Takım verisi bu kodla şifrelidir – yalnızca ekibinizle paylaşın.'}
+          </p>
+        </section>
+      )}
       <section className="card grid gap-2">
-        <h3 className="font-bold">Üyeler ({roster?.members.length || 0})</h3>
-        <p className="-mt-1 text-xs text-muted">Üye eklemek/çıkarmak ve rol vermek için GitHub'da <code>public/team-members.json</code> dosyasını düzenleyin.</p>
+        <h3 className="font-bold">{shared ? `Katılımcı takımlar (${roster?.members.length || 0})` : `Üyeler (${roster?.members.length || 0})`}</h3>
         {roster?.members.map((m) => (
           <div key={m.id} className="flex items-center gap-2 rounded-xl bg-raised px-3 py-2 text-sm">
-            <span className="min-w-0 flex-1 truncate"><b>{m.adSoyad}</b> <span className="text-xs text-muted">{m.rol === 'mentor' ? 'Mentör' : 'Üye'}{m.gitHubKullaniciAdi ? ` · @${m.gitHubKullaniciAdi}` : ''}</span></span>
-            {acc.has(m.id) ? <span className="text-xs text-ok">● aktif</span> : <span className="text-xs text-muted">○ aktif değil</span>}
-            {acc.has(m.id) && (
-              <button className="text-xs text-bad underline" onClick={() => confirm(`${m.adSoyad} için PIN sıfırlansın mı? Üye yeniden “Kayıt Ol” yapmalı.`) && (onResetAccount(m.id), flash('PIN sıfırlandı'))}>PIN sıfırla</button>
+            <span className="min-w-0 flex-1 truncate">
+              <b>{m.adSoyad}</b> <span className="text-xs text-muted">{m.rol === 'mentor' ? (shared ? 'Yönetici' : 'Mentör') : shared ? 'Katılımcı' : 'Üye'}</span>
+            </span>
+            {!shared && m.id !== auth.userId && (
+              <>
+                <button className="text-xs text-accent underline" onClick={() => onSetRole(m.id, m.rol === 'mentor' ? 'member' : 'mentor')}>
+                  {m.rol === 'mentor' ? 'Üye yap' : 'Mentör yap'}
+                </button>
+                <button className="text-xs text-bad underline" onClick={() => confirm(`${m.adSoyad} takımdan çıkarılsın mı?`) && (onRemoveMember(m.id), flash('Üye çıkarıldı'))}>Çıkar</button>
+              </>
             )}
           </div>
         ))}
-      </section>
-      <section className="card grid gap-2">
-        <h3 className="font-bold">Davet kodunu değiştir</h3>
-        <p className="-mt-1 text-xs text-muted">Yeni kodu yazın; oluşan bloğu team-members.json içindeki <code>inviteCode</code> alanına yapıştırıp GitHub'da kaydedin.</p>
-        <div className="grid grid-cols-[1fr_auto] gap-2">
-          <input className="input font-mono uppercase" value={code} onChange={(e) => setCode(e.target.value)} placeholder="QB37-YENI-KOD1" />
-          <button className="btn-ghost" disabled={code.trim().length < 8} onClick={async () => setBlock(JSON.stringify(await makeInviteBlock(code), null, 2))}>Oluştur</button>
-        </div>
-        {block && <textarea readOnly className="input h-32 font-mono text-xs" value={`"inviteCode": ${block}`} onFocus={(e) => e.target.select()} />}
+        {!shared && <p className="text-[11px] text-muted">Not: Çıkarılan üye listeden ve görev atamalarından düşer; davet kodunu bildiği sürece eski veriyi okuyabilir.</p>}
       </section>
     </div>
   );

@@ -13,7 +13,7 @@ import { f1 } from './TeamsView.jsx';
  * Tüm sayılar o anki oda verisinden hesaplanır.
  */
 const SITE = 'scout.serli.net';
-const TEAM = { name: 'Qubitrobotics', number: '37677' };
+const DEFAULT_TEAM = { name: 'Qubitrobotics', number: '37677' };
 
 function picklistWeights(roomId) {
   try {
@@ -23,7 +23,10 @@ function picklistWeights(roomId) {
   }
 }
 
-export default function Report({ stats, rawRecords, pitRecords, groups, scoring, myTeam, session }) {
+export default function Report({ stats, rawRecords, pitRecords, groups, scoring, myTeam, session, team }) {
+  // Faz 7: rapor açık olan takım alanına göre markalanır (logo yalnızca Qubitrobotics #37677 için)
+  const TEAM = team?.number ? team : DEFAULT_TEAM;
+  const logo = TEAM.number === '37677';
   const [slide, setSlide] = useState(null);
   const S = { ...DEFAULT_SCORING, ...scoring };
   const me = stats.find((t) => t.num === String(myTeam));
@@ -156,7 +159,11 @@ export default function Report({ stats, rawRecords, pitRecords, groups, scoring,
 
   const Header = ({ big }) => (
     <div className="flex items-center gap-3">
-      <img src="./logo.webp" alt="Qubitrobotics logosu" className={big ? 'h-24 w-24 rounded-3xl' : 'h-14 w-14 rounded-2xl'} />
+      {logo ? (
+        <img src="./logo.webp" alt={`${TEAM.name} logosu`} className={big ? 'h-24 w-24 rounded-3xl' : 'h-14 w-14 rounded-2xl'} />
+      ) : (
+        <div className={`flex items-center justify-center rounded-2xl bg-accent font-black text-accent-fg ${big ? 'h-24 w-24 text-3xl' : 'h-14 w-14 text-lg'}`}>#{TEAM.number}</div>
+      )}
       <div>
         <div className={`font-black leading-tight ${big ? 'text-4xl' : 'text-2xl'}`}>{TEAM.name} #{TEAM.number}</div>
         <div className={big ? 'text-xl text-muted' : 'text-sm text-muted'}>Biobuzz Scout · Strateji & Scouting Raporu</div>
@@ -188,7 +195,11 @@ export default function Report({ stats, rawRecords, pitRecords, groups, scoring,
           <div className="min-h-0 flex-1 overflow-y-auto p-6 pt-[max(1.5rem,env(safe-area-inset-top))]">
             {slide === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-6 text-center">
-                <img src="./logo.webp" alt="Qubitrobotics logosu" className="h-48 w-48 rounded-[2.5rem] shadow-2xl" />
+                {logo ? (
+                  <img src="./logo.webp" alt={`${TEAM.name} logosu`} className="h-48 w-48 rounded-[2.5rem] shadow-2xl" />
+                ) : (
+                  <div className="flex h-48 w-48 items-center justify-center rounded-[2.5rem] bg-accent text-5xl font-black text-accent-fg">#{TEAM.number}</div>
+                )}
                 <div className="text-5xl font-black">{TEAM.name} #{TEAM.number}</div>
                 <div className="text-2xl text-muted">Veriye Dayalı Strateji: Biobuzz Scout</div>
                 <div className="rounded-full bg-accent px-5 py-2 text-xl font-bold text-accent-fg">{SITE}</div>

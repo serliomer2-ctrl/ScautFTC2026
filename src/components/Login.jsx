@@ -20,7 +20,7 @@ export default function Login({ onEnter, defaultScouter = '', lockedScouter = fa
   }, []);
 
   // Sistem odaları (takım hesapları) listede gösterilmez
-  const publicRooms = Object.values(rooms).filter((r) => r.type === 'public' && r.id !== 'pub:team-accounts');
+  const publicRooms = Object.values(rooms).filter((r) => r.type === 'public' && r.id !== 'pub:team-accounts' && !r.id.startsWith('pub:sys-'));
 
   async function submit(e) {
     e.preventDefault();

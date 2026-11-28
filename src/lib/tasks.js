@@ -27,7 +27,11 @@ const matchNo = (m) => {
   const s = String(m || '').toUpperCase().trim();
   return /^(Q)?\d+$/.test(s) ? parseInt(s.replace(/\D/g, ''), 10) : null;
 };
-export const byMember = (r, member) => !!member && (r.scouterId === member.id || (!r.scouterId && r.scouter === member.adSoyad));
+export const byMember = (r, member) =>
+  !!member &&
+  (member.id?.startsWith('team:')
+    ? String(r.scoutTeam?.number || '') === String(member.teamNumber || member.id.slice(5)) // ortak oda: takıma atanmış görev
+    : r.scouterId === member.id || (!r.scouterId && r.scouter === member.adSoyad));
 
 /** Görevin ilerlemesi: { done, total, items: [{label, done}], status } */
 export function taskProgress(task, { records, pits, members, schedule }) {
