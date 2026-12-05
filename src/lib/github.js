@@ -24,6 +24,31 @@ const headers = (token) => ({
   ...(token ? { Authorization: `Bearer ${token}` } : {}),
 });
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Geçici (yeniden denenebilir) durumlar: ağ kesintisi, GitHub/Cloudflare dalgalanmaları, istek limiti.
+const TRANSIENT = new Set([408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 527, 530]);
+
+/**
+ * fetch + otomatik yeniden deneme. Ağ hatası veya geçici HTTP durumunda artan beklemeyle tekrar dener,
+ * böylece ara sıra gelen Cloudflare hataları kullanıcıya yansımadan atlatılır. İşlemler kimliğe göre
+ * birleştiği (idempotent) için PUT'u da tekrar denemek güvenlidir.
+ */
+async function fetchRetry(url, opts = {}, tries = 4) {
+  let last;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const res = await fetch(url, opts);
+      if (!TRANSIENT.has(res.status) || i === tries - 1) return res;
+      last = new GitHubError(res.status, res.statusText);
+    } catch (e) {
+      last = e; // ağ hatası (TypeError) – çevrimdışı olabilir
+      if (i === tries - 1) throw e;
+    }
+    await sleep(500 * 2 ** i + Math.random() * 400); // 0.5s, 1.4s, 2.9s…
+  }
+  throw last;
+}
+
 async function fail(res) {
   let msg = res.statusText;
   try {
@@ -32,6 +57,7 @@ async function fail(res) {
   if (res.status === 401) msg = 'GitHub anahtarı geçersiz veya süresi dolmuş';
   if (res.status === 403 && /rate limit/i.test(msg)) msg = 'GitHub istek limiti doldu – biraz bekleyin';
   if (res.status === 403 || res.status === 404) msg += ' (anahtarın bu depoda "Contents: Read and write" izni var mı?)';
+  if (res.status >= 500 || res.status === 429) msg = 'Sunucuya şu an ulaşılamıyor (GitHub/Cloudflare) – kayıtlar cihazda, birazdan tekrar denenecek';
   throw new GitHubError(res.status, msg);
 }
 
@@ -45,7 +71,7 @@ const contentsUrl = (c) =>
  */
 export async function getFile(c) {
   if (!c.token) {
-    const res = await fetch(
+    const res = await fetchRetry(
       `https://raw.githubusercontent.com/${c.owner}/${c.repo}/${c.branch || 'HEAD'}/${c.path}?nocache=${Date.now()}`,
       { cache: 'no-store' },
     );
@@ -54,14 +80,14 @@ export async function getFile(c) {
     return { data: await res.json(), sha: null };
   }
   const q = c.branch ? `?ref=${encodeURIComponent(c.branch)}` : '';
-  const res = await fetch(contentsUrl(c) + q, { headers: headers(c.token), cache: 'no-store' });
+  const res = await fetchRetry(contentsUrl(c) + q, { headers: headers(c.token), cache: 'no-store' });
   if (res.status === 404) return { data: null, sha: null };
   if (!res.ok) await fail(res);
   const j = await res.json();
   let b64 = j.content;
   if (!b64 && j.size > 0) {
     // 1 MB üzerindeki dosyalarda içerik boş gelir → blob API (100 MB'a kadar)
-    const br = await fetch(`${API}/repos/${c.owner}/${c.repo}/git/blobs/${j.sha}`, { headers: headers(c.token), cache: 'no-store' });
+    const br = await fetchRetry(`${API}/repos/${c.owner}/${c.repo}/git/blobs/${j.sha}`, { headers: headers(c.token), cache: 'no-store' });
     if (!br.ok) await fail(br);
     b64 = (await br.json()).content;
   }
@@ -80,7 +106,7 @@ export async function putFile(c, data, sha, message) {
     ...(sha ? { sha } : {}),
     ...(c.branch ? { branch: c.branch } : {}),
   };
-  const res = await fetch(contentsUrl(c), {
+  const res = await fetchRetry(contentsUrl(c), {
     method: 'PUT',
     headers: { ...headers(c.token), 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

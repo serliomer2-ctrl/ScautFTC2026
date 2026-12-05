@@ -447,7 +447,8 @@ export async function adminResetPassword(auth, row, password) {
   const { key, kdf, verifier } = await createRoomSecret(password);
   const now = new Date().toISOString();
   const keyB64 = await exportKey(key);
-  enqueue({ type: 'record', roomId: USERS_ROOM, item: { ...item, kdf, verifier, enc: await encryptJSON(key, { ...profile, mustChange: true, updatedAt: now }), updatedAt: now } });
+  // mustChange: false → kullanıcı, admin'in verdiği şifreyle doğrudan girer; kendi şifresini seçmeye zorlanmaz.
+  enqueue({ type: 'record', roomId: USERS_ROOM, item: { ...item, adSoyad: profile.adSoyad, login: profile.login, kdf, verifier, enc: await encryptJSON(key, { ...profile, mustChange: false, updatedAt: now }), updatedAt: now } });
   await writeEscrow(adminPub(), { userId: row.userId, login: profile.login, adSoyad: profile.adSoyad, password, key: keyB64 });
   await syncNow();
 }

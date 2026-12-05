@@ -60,7 +60,7 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
     setErr('');
     try {
       await adminResetPassword(auth, r, reset.pw);
-      setMsg(`${r.adSoyad}: yeni şifre verildi – ilk girişte kendi şifresini belirleyecek`);
+      setMsg(`${r.adSoyad}: yeni şifre ayarlandı. Kullanıcı bu şifreyle doğrudan girebilir.`);
       setReset({ id: null, pw: '' });
       await load();
     } catch (x) {
@@ -128,7 +128,7 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
             </div>
             {reset.id === r.userId && (
               <div className="flex flex-wrap gap-2">
-                <input id={`reset-${r.userId}`} className="input min-w-0 flex-1" placeholder="Yeni geçici şifre (en az 8)" value={reset.pw} onChange={(e) => setReset({ ...reset, pw: e.target.value })} />
+                <input id={`reset-${r.userId}`} className="input min-w-0 flex-1" placeholder="Yeni şifre (en az 8)" value={reset.pw} onChange={(e) => setReset({ ...reset, pw: e.target.value })} />
                 <button className="btn-primary min-h-[44px] px-4" disabled={busy} onClick={() => doReset(r)}>Kaydet</button>
               </div>
             )}
