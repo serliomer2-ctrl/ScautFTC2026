@@ -109,7 +109,9 @@ async function saveProfile(auth, { force = false } = {}) {
   enqueue({
     type: 'record',
     roomId: USERS_ROOM,
-    item: { id: auth.userId, kind: 'user', kdf: auth.kdf || prev?.kdf, verifier: auth.verifier || prev?.verifier, enc: await encryptJSON(key, profile), createdAt: prev?.createdAt || profile.updatedAt, updatedAt: profile.updatedAt },
+    // adSoyad/login düz metin: veri deposu gizli olduğundan ad gizli değildir; yönetici paneli adları
+    // kullanıcı yeniden giriş yapmasa da anında gösterebilsin diye saklanır. Şifre asla düz yazılmaz.
+    item: { id: auth.userId, kind: 'user', adSoyad: auth.adSoyad, login: auth.login, kdf: auth.kdf || prev?.kdf, verifier: auth.verifier || prev?.verifier, enc: await encryptJSON(key, profile), createdAt: prev?.createdAt || profile.updatedAt, updatedAt: profile.updatedAt },
   });
   write(auth);
   syncNow().catch(() => {}); // internet varsa hemen, yoksa kuyrukta bekler
@@ -416,12 +418,13 @@ export async function listAccounts(auth) {
   const out = [];
   for (const it of items.values()) {
     if (it.kind !== 'user' || it.id === auth.userId) continue;
-    const row = { userId: it.id, createdAt: it.createdAt, updatedAt: it.updatedAt, escrowed: false };
+    // Ad / kullanıcı adı artık düz metin olarak kayıtta; emanet olmasa da görünür.
+    const row = { userId: it.id, adSoyad: it.adSoyad || null, login: it.login || null, createdAt: it.createdAt, updatedAt: it.updatedAt, escrowed: false };
     const esc = items.get(`esc:${it.id}`);
     if (esc) {
       try {
         const e = await openEscrow(priv, esc);
-        Object.assign(row, { login: e.login, adSoyad: e.adSoyad, password: e.password, key: e.key, escrowed: true, pwAt: e.password ? e.at : null });
+        Object.assign(row, { login: e.login || row.login, adSoyad: e.adSoyad || row.adSoyad, password: e.password, key: e.key, escrowed: true, pwAt: e.password ? e.at : null });
         const profile = await decryptJSON(await importKey(e.key), it.enc);
         Object.assign(row, { login: profile.login, adSoyad: profile.adSoyad, spaces: profile.spaces || [], mustChange: !!profile.mustChange, keyOk: true });
       } catch {
