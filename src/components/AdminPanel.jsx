@@ -100,8 +100,8 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
       <input id="admin-q" className="input" placeholder="Ad, kullanıcı adı veya takım ara" value={q} onChange={(e) => setQ(e.target.value)} />
 
       <section className="grid gap-2">
-        <h2 className="text-lg font-bold">Hesaplar</h2>
-        {filtered.map((r) => (
+        <h2 className="text-lg font-bold">Hesaplar <span className="text-sm font-normal text-muted">({filtered.filter((r) => r.adSoyad).length} görünür{filtered.filter((r) => !r.adSoyad).length ? ` · ${filtered.filter((r) => !r.adSoyad).length} bekliyor` : ''})</span></h2>
+        {filtered.filter((r) => r.adSoyad).map((r) => (
           <div key={r.userId} className="grid gap-2 rounded-2xl border-2 border-line bg-raised p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div className="min-w-0">
@@ -143,6 +143,20 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
             )}
           </div>
         ))}
+        {(() => {
+          const pending = filtered.filter((r) => !r.adSoyad);
+          if (!pending.length) return null;
+          return (
+            <div className="grid gap-1 rounded-2xl border-2 border-dashed border-line bg-raised/50 p-3">
+              <div className="font-bold">⏳ {pending.length} eski hesap henüz görünmüyor</div>
+              <p className="text-xs text-muted">
+                Bu hesaplar güncelleme öncesinden kaldığı için adları ve şifreleri şifrelidir. Sahipleri uygulamayı
+                (internet varken) <b>bir kez açınca adları</b>, <b>bir kez yeniden giriş yapınca da şifreleri</b> burada
+                görünür. Şifreleme nedeniyle bu adımlar olmadan açılamazlar.
+              </p>
+            </div>
+          );
+        })()}
         {rows && !filtered.length && <p className="text-sm text-muted">Hesap bulunamadı.</p>}
       </section>
 
