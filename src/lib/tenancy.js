@@ -21,9 +21,14 @@
  * tarafı yetkilendirme (Cloudflare Worker + D1) gerekir.
  */
 import { createRoomSecret, decryptJSON, encryptJSON, exportKey, importKey, unlockRoom } from './crypto.js';
+import { b64ToBytes, bytesToB64 } from './github.js';
 import { enqueue, loadCache, loadQueue, pullOnly, syncNow } from './store.js';
 
 export const USERS_ROOM = 'pub:sys-users';
+export const ADMIN_LOGIN = 'admin';
+const ADMIN_INITIAL = 'admin'; // yalnızca ilk giriş; uygulama hemen yeni şifre ister
+const ADMIN_KEY_ID = 'admin-key';
+export const isAdmin = (auth) => auth?.login === ADMIN_LOGIN;
 const AUTH_KEY = 'bb3.auth';
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // karışan karakterler yok (0/O, 1/I)
 
@@ -85,15 +90,26 @@ const write = (a) => {
 export const loadAuth = read;
 export const signOut = () => write(null);
 
+/** Şifre başka cihazda (veya admin tarafından) değiştirildiyse bu cihazdaki oturum eskimiştir */
+export function isStale(auth) {
+  const item = auth && latestItem(USERS_ROOM, auth.userId);
+  return !!(item?.kdf?.salt && auth.kdf?.salt && item.kdf.salt !== auth.kdf.salt);
+}
+const STALE_MSG = 'Şifreniz değiştirildi – lütfen yeni şifreyle tekrar giriş yapın';
+
 /** Profili (alanlar + anahtarlar) kullanıcının şifre anahtarıyla şifreleyip hesaba yazar */
-async function saveProfile(auth) {
+async function saveProfile(auth, { force = false } = {}) {
+  if (!force && isStale(auth)) {
+    write(null);
+    throw new Error(STALE_MSG);
+  }
   const key = await importKey(auth.key);
   const prev = latestItem(USERS_ROOM, auth.userId);
-  const profile = { adSoyad: auth.adSoyad, login: auth.login, spaces: auth.spaces, updatedAt: new Date().toISOString() };
+  const profile = { adSoyad: auth.adSoyad, login: auth.login, spaces: auth.spaces, mustChange: !!auth.mustChange, updatedAt: new Date().toISOString() };
   enqueue({
     type: 'record',
     roomId: USERS_ROOM,
-    item: { id: auth.userId, kind: 'user', kdf: prev?.kdf || auth.kdf, verifier: prev?.verifier || auth.verifier, enc: await encryptJSON(key, profile), createdAt: prev?.createdAt || profile.updatedAt, updatedAt: profile.updatedAt },
+    item: { id: auth.userId, kind: 'user', kdf: auth.kdf || prev?.kdf, verifier: auth.verifier || prev?.verifier, enc: await encryptJSON(key, profile), createdAt: prev?.createdAt || profile.updatedAt, updatedAt: profile.updatedAt },
   });
   write(auth);
   syncNow().catch(() => {}); // internet varsa hemen, yoksa kuyrukta bekler
@@ -105,14 +121,16 @@ export async function register({ adSoyad, login, password }) {
   if (adSoyad.trim().length < 2) throw new Error('Adınızı girin');
   if (normLogin(login).length < 3) throw new Error('Kullanıcı adı / e-posta en az 3 karakter');
   if (password.length < 8) throw new Error('Şifre en az 8 karakter olmalı');
+  if (normLogin(login) === ADMIN_LOGIN) throw new Error('Bu kullanıcı adı ayrılmış – başka bir ad seçin');
   await requireOnline();
   const id = await userIdOf(login);
   if (latestItem(USERS_ROOM, id)) throw new Error('Bu kullanıcı adı / e-posta zaten kayıtlı – Giriş Yap');
   const { key, kdf, verifier } = await createRoomSecret(password);
   ensureUsersRoom();
   const auth = { userId: id, login: normLogin(login), adSoyad: adSoyad.trim(), key: await exportKey(key), kdf, verifier, spaces: [], active: null, at: new Date().toISOString() };
-  await saveProfile(auth);
+  await saveProfile(auth, { force: true });
   await syncNow();
+  await escrow(auth, password);
   // Aynı anda aynı adla kayıt yarışında diğeri kazandıysa bildir
   if (latestItem(USERS_ROOM, id)?.kdf?.salt !== kdf.salt) throw new Error('Bu kullanıcı adı az önce başkası tarafından alındı');
   return auth;
@@ -124,13 +142,32 @@ export async function login({ login, password }) {
   } catch { /* çevrimdışı: önbellek */ }
   const id = await userIdOf(login);
   const item = latestItem(USERS_ROOM, id);
+  if (!item && normLogin(login) === ADMIN_LOGIN && password === ADMIN_INITIAL) return bootstrapAdmin(id);
   if (!item) throw new Error(navigator.onLine ? 'Kullanıcı bulunamadı' : 'Kullanıcı bulunamadı (ilk girişte internet gerekli)');
   const key = await unlockRoom(item, password);
   if (!key) throw new Error('Şifre hatalı');
   const profile = await decryptJSON(key, item.enc);
-  const auth = { userId: id, login: profile.login, adSoyad: profile.adSoyad, key: await exportKey(key), kdf: item.kdf, verifier: item.verifier, spaces: profile.spaces || [], active: profile.spaces?.[0]?.roomId || null, at: new Date().toISOString() };
+  const auth = { userId: id, login: profile.login, adSoyad: profile.adSoyad, key: await exportKey(key), kdf: item.kdf, verifier: item.verifier, spaces: profile.spaces || [], active: profile.spaces?.[0]?.roomId || null, mustChange: !!profile.mustChange, at: new Date().toISOString() };
   write(auth);
+  escrow(auth, password).catch(() => {});
   return auth;
+}
+
+/** Hesap şifresini değiştirir (eski şifre doğrulanır). Admin için yönetici anahtarı da yeni şifreyle korunur. */
+export async function changePassword(auth, { current, next }) {
+  if (next.length < 8) throw new Error('Yeni şifre en az 8 karakter olmalı');
+  if (next === ADMIN_INITIAL) throw new Error('Bu şifre kullanılamaz');
+  if (next === current) throw new Error('Yeni şifre eskisiyle aynı olamaz');
+  await requireOnline();
+  const item = latestItem(USERS_ROOM, auth.userId);
+  if (!item || !(await unlockRoom(item, current))) throw new Error('Mevcut şifre hatalı');
+  const { key, kdf, verifier } = await createRoomSecret(next);
+  const fresh = { ...auth, key: await exportKey(key), kdf, verifier, mustChange: false };
+  if (isAdmin(auth)) await saveAdminKey(auth, fresh);
+  await saveProfile(fresh, { force: true });
+  await syncNow();
+  await escrow(fresh, next);
+  return fresh;
 }
 
 /** Başka cihazda katılınan alanları çeker (internet varken) */
@@ -286,4 +323,136 @@ export async function pushToSpace(space, rec) {
   const key = await importKey(space.key);
   const { _pending, _consensus, ...clean } = rec;
   await addEncRecord(space.roomId, key, { ...clean, roomId: space.roomId });
+}
+
+/* ---------------- yönetici (admin) ----------------
+ * Admin hesabı ilk kez "admin / admin" ile açılır ve yeni şifre belirlenmeden kullanılamaz.
+ * Şifre belirlenince bir RSA-OAEP anahtar çifti üretilir: açık anahtar "admin-key" kaydında herkese açık,
+ * gizli anahtar admin şifresiyle şifreli. Kullanıcılar giriş / kayıt / şifre değişikliğinde şifrelerini ve
+ * hesap anahtarlarını bu AÇIK anahtarla şifreleyip "esc:<userId>" kaydına yazar → yalnızca admin çözebilir.
+ */
+const RSA = { name: 'RSA-OAEP', hash: 'SHA-256' };
+const b64 = (buf) => bytesToB64(new Uint8Array(buf));
+
+async function bootstrapAdmin(id) {
+  await requireOnline();
+  if (latestItem(USERS_ROOM, id)) throw new Error('Şifre hatalı');
+  const { key, kdf, verifier } = await createRoomSecret(ADMIN_INITIAL);
+  ensureUsersRoom();
+  const auth = { userId: id, login: ADMIN_LOGIN, adSoyad: 'Yönetici', key: await exportKey(key), kdf, verifier, spaces: [], active: null, mustChange: true, at: new Date().toISOString() };
+  await saveProfile(auth, { force: true });
+  await syncNow();
+  return auth;
+}
+
+/** Admin anahtar çiftini (ilk şifre belirlemede) üretir ya da gizli anahtarı yeni şifreyle yeniden şifreler */
+async function saveAdminKey(oldAuth, fresh) {
+  const rec = latestItem(USERS_ROOM, ADMIN_KEY_ID);
+  let pub;
+  let pkcs8;
+  if (rec?.pub && !oldAuth.mustChange) {
+    pub = rec.pub;
+    pkcs8 = await decryptJSON(await importKey(oldAuth.key), rec.encPriv);
+  } else {
+    // İlk şifre belirleme: varsayılan şifre döneminden kalma anahtar kullanılmaz, yenisi üretilir
+    const pair = await crypto.subtle.generateKey({ ...RSA, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) }, true, ['encrypt', 'decrypt']);
+    pub = b64(await crypto.subtle.exportKey('spki', pair.publicKey));
+    pkcs8 = b64(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
+  }
+  const now = new Date().toISOString();
+  enqueue({ type: 'record', roomId: USERS_ROOM, item: { id: ADMIN_KEY_ID, kind: 'adminKey', pub, encPriv: await encryptJSON(await importKey(fresh.key), pkcs8), createdAt: rec?.createdAt || now, updatedAt: now } });
+}
+
+const adminPub = () => latestItem(USERS_ROOM, ADMIN_KEY_ID)?.pub || null;
+
+/** Kullanıcının şifresini + hesap anahtarını admin açık anahtarıyla şifreleyip yazar */
+async function writeEscrow(pubB64, payload) {
+  const pub = await crypto.subtle.importKey('spki', b64ToBytes(pubB64), RSA, false, ['encrypt']);
+  const aes = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+  const wk = b64(await crypto.subtle.encrypt(RSA, pub, await crypto.subtle.exportKey('raw', aes)));
+  const now = new Date().toISOString();
+  enqueue({ type: 'record', roomId: USERS_ROOM, item: { id: `esc:${payload.userId}`, kind: 'escrow', pubId: pubB64.slice(-24), wk, box: await encryptJSON(aes, { ...payload, at: now }), updatedAt: now } });
+  syncNow().catch(() => {});
+}
+
+async function escrow(auth, password) {
+  const pub = adminPub();
+  if (!pub || isAdmin(auth)) return;
+  await writeEscrow(pub, { userId: auth.userId, login: auth.login, adSoyad: auth.adSoyad, password, key: auth.key });
+}
+
+/** Açık oturumlar (şifre yeniden girilmeden): admin en azından hesaba erişebilsin diye anahtar emanet edilir */
+export async function ensureEscrow(auth) {
+  const pub = adminPub();
+  if (!pub || isAdmin(auth)) return;
+  const cur = latestItem(USERS_ROOM, `esc:${auth.userId}`);
+  if (cur && cur.pubId === pub.slice(-24)) return;
+  await escrow(auth, null);
+}
+
+async function adminPrivate(auth) {
+  const rec = latestItem(USERS_ROOM, ADMIN_KEY_ID);
+  if (!rec) throw new Error('Yönetici anahtarı yok – önce admin şifresini belirleyin');
+  const pkcs8 = await decryptJSON(await importKey(auth.key), rec.encPriv);
+  return crypto.subtle.importKey('pkcs8', b64ToBytes(pkcs8), RSA, false, ['decrypt']);
+}
+
+async function openEscrow(priv, it) {
+  const raw = await crypto.subtle.decrypt(RSA, priv, b64ToBytes(it.wk));
+  const aes = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  return decryptJSON(aes, it.box);
+}
+
+/** Tüm hesaplar: ad, kullanıcı adı, şifre (biliniyorsa), alanlar. Yalnızca admin. */
+export async function listAccounts(auth) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  try {
+    await pullOnly();
+  } catch { /* çevrimdışı */ }
+  const priv = await adminPrivate(auth);
+  const items = new Map();
+  for (const it of loadCache().records[USERS_ROOM] || []) items.set(it.id, it);
+  for (const o of loadQueue()) if (o.type === 'record' && o.roomId === USERS_ROOM) items.set(o.item.id, o.item);
+  const out = [];
+  for (const it of items.values()) {
+    if (it.kind !== 'user' || it.id === auth.userId) continue;
+    const row = { userId: it.id, createdAt: it.createdAt, updatedAt: it.updatedAt, escrowed: false };
+    const esc = items.get(`esc:${it.id}`);
+    if (esc) {
+      try {
+        const e = await openEscrow(priv, esc);
+        Object.assign(row, { login: e.login, adSoyad: e.adSoyad, password: e.password, key: e.key, escrowed: true, pwAt: e.password ? e.at : null });
+        const profile = await decryptJSON(await importKey(e.key), it.enc);
+        Object.assign(row, { login: profile.login, adSoyad: profile.adSoyad, spaces: profile.spaces || [], mustChange: !!profile.mustChange, keyOk: true });
+      } catch {
+        row.keyOk = false; // kullanıcı şifresini emanetten sonra değiştirmiş olabilir
+      }
+    }
+    out.push(row);
+  }
+  return out.sort((a, b) => (a.adSoyad || '~').localeCompare(b.adSoyad || '~', 'tr'));
+}
+
+/** Admin bir kullanıcıya yeni şifre verir; kullanıcı ilk girişte kendi şifresini belirler */
+export async function adminResetPassword(auth, row, password) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  if (!row.keyOk) throw new Error('Bu hesabın anahtarı yok – kullanıcı bir kez giriş yapmalı');
+  if (password.length < 8) throw new Error('Şifre en az 8 karakter olmalı');
+  await requireOnline();
+  const item = latestItem(USERS_ROOM, row.userId);
+  const profile = await decryptJSON(await importKey(row.key), item.enc);
+  const { key, kdf, verifier } = await createRoomSecret(password);
+  const now = new Date().toISOString();
+  const keyB64 = await exportKey(key);
+  enqueue({ type: 'record', roomId: USERS_ROOM, item: { ...item, kdf, verifier, enc: await encryptJSON(key, { ...profile, mustChange: true, updatedAt: now }), updatedAt: now } });
+  await writeEscrow(adminPub(), { userId: row.userId, login: profile.login, adSoyad: profile.adSoyad, password, key: keyB64 });
+  await syncNow();
+}
+
+/** Admin herhangi bir takım alanına / ortak odaya tam yetkiyle girer (üye listesinde görünmez) */
+export async function adminEnterSpace(auth, space) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  if (auth.spaces.some((s) => s.roomId === space.roomId)) return setActive(auth, space.roomId);
+  const mine = { ...space, role: space.kind === 'team' ? 'mentor' : 'admin', viaAdmin: true };
+  return saveProfile({ ...auth, spaces: [...auth.spaces, mine], active: space.roomId });
 }

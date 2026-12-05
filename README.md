@@ -139,3 +139,19 @@ gerçek SaaS ölçeği için Cloudflare Worker + D1 gibi sunucu tarafı yetkilen
 | `src/lib/crypto.js` | PBKDF2 + AES-GCM (WebCrypto) |
 | `src/lib/analytics.js` | Takım istatistikleri, maç tahmini, partner sıralaması |
 | `src/components/` | Login, ScoutForm, Records, TeamsView, StrategyViews, Charts, ui |
+
+## Faz 7.2 – Şifre değiştirme ve yönetici (admin) hesabı
+
+- **Şifre değiştirme (herkes):** ⚙ Ayarlar → 🔒 Şifre Değiştir (mevcut şifre + yeni şifre, internet gerekir).
+  Şifre değişince diğer cihazlardaki oturumlar kapanır ("Şifreniz değiştirildi" uyarısı).
+- **Yönetici hesabı:** kullanıcı adı `admin`, ilk şifre `admin`. İlk girişte yeni şifre belirlenmeden uygulama açılmaz;
+  bundan sonra `admin` şifresi geçersizdir. `admin` adıyla normal kayıt yapılamaz.
+- **Yönetici paneli** (⚙ → 🛡 Yönetici Paneli): tüm hesaplar, şifreleri (Göster / Kopyala), katıldıkları takımlar ve odalar;
+  **Şifre sıfırla** (kullanıcı ilk girişte kendi şifresini belirler); herhangi bir takım alanına / ortak odaya mentör veya
+  oda yöneticisi yetkisiyle **Gir** (üye listelerinde görünmez); tüm V1 odalarını silebilir.
+- **Nasıl çalışır:** admin şifresi belirlenince RSA-OAEP anahtar çifti üretilir (`pub:sys-users` → `admin-key`; gizli anahtar
+  admin şifresiyle şifreli). Kullanıcılar giriş / kayıt / şifre değişikliğinde şifrelerini ve hesap anahtarlarını bu açık
+  anahtarla şifreleyip `esc:<userId>` kaydına yazar. Dosyada düz şifre yoktur; yalnızca admin şifresini bilen çözebilir.
+- **Sınırlar:** Şifre ancak kullanıcı bu sürümden sonra bir kez giriş yaptığında / kaydolduğunda / şifre değiştirdiğinde
+  görünür (açık oturumlar yalnızca hesap anahtarını emanet eder). Admin şifresi ele geçerse tüm şifreler açığa çıkar.
+  Kayıt ekranı kullanıcıları yöneticinin şifreleri görebileceği konusunda uyarır.

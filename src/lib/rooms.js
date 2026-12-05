@@ -34,6 +34,7 @@ export function knownRooms() {
 /** V1 ortak (turnuva) odasını herkes için siler – yalnızca odayı oluşturan hesap */
 export function canDeletePublic(room, account) {
   if (!room || room.type !== 'public' || room.id.startsWith('pub:sys-') || room.id === 'pub:team-accounts') return false;
+  if (account?.login === 'admin') return true;
   return room.createdById ? room.createdById === account.userId : room.createdBy === account.adSoyad;
 }
 export function deletePublicRoom(room, account) {

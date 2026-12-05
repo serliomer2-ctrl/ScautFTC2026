@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { createShared, createTeam, deleteSharedRoom, joinWithCode, leaveSpace } from '../lib/tenancy.js';
+import { createShared, createTeam, deleteSharedRoom, isAdmin, joinWithCode, leaveSpace } from '../lib/tenancy.js';
 
 /**
  * Alan yönetimi: takım oluştur (mentör/kaptan) · davet koduyla takıma katıl · ortak oda oluştur/katıl ·
  * alanlar arası tek dokunuşla geçiş. İlk girişte tam ekran (alan yoksa), sonra başlıktaki oda düğmesinden açılır.
  */
-export default function SpacesPanel({ auth, onAuth, onPick, onLegacy, onClose, first }) {
+export default function SpacesPanel({ auth, onAuth, onPick, onLegacy, onClose, first, onOverlay, onSignOut }) {
   const [view, setView] = useState(first ? 'start' : 'list');
   const [f, setF] = useState({ teamNumber: '', teamName: '', code: '', roomName: '' });
   const [err, setErr] = useState('');
@@ -109,7 +109,19 @@ export default function SpacesPanel({ auth, onAuth, onPick, onLegacy, onClose, f
             <span className="text-lg font-extrabold">🔑 Takıma Katıl</span>
             <span className="text-sm text-muted">Takım üyesiyim (scouter). Mentörümden aldığım davet kodunu gireceğim. Ortak oda kodu (ROOM-…) da buradan girilir.</span>
           </button>
+          {isAdmin(auth) && onOverlay && (
+            <button className="card grid gap-1 border-2 border-warn text-left" onClick={() => onOverlay('admin')}>
+              <span className="text-lg font-extrabold text-warn">🛡 Yönetici Paneli</span>
+              <span className="text-sm text-muted">Tüm hesaplar, şifreler, takımlar ve odalar.</span>
+            </button>
+          )}
           {onLegacy && <button className="text-xs text-muted underline" onClick={onLegacy}>Eski (v1) turnuva odası aç</button>}
+          {onOverlay && (
+            <div className="flex justify-center gap-4 text-xs">
+              <button className="text-muted underline" onClick={() => onOverlay('password')}>🔒 Şifre değiştir</button>
+              {onSignOut && <button className="text-muted underline" onClick={onSignOut}>Hesaptan çık</button>}
+            </div>
+          )}
         </div>
       )}
 

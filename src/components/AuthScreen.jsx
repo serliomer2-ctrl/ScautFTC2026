@@ -6,7 +6,7 @@ import { Segmented } from './ui.jsx';
  * Giriş / Kayıt (Faz 7 – serbest kayıt, takım listesi yok).
  * Kayıttan sonra kullanıcı takım oluşturur ya da davet koduyla katılır (SpacesPanel).
  */
-export default function AuthScreen({ onAuth }) {
+export default function AuthScreen({ onAuth, notice }) {
   const [mode, setMode] = useState('login');
   const [f, setF] = useState({ adSoyad: '', login: '', password: '', password2: '' });
   const [err, setErr] = useState('');
@@ -36,6 +36,7 @@ export default function AuthScreen({ onAuth }) {
         <h1 className="mt-3 text-3xl font-extrabold">Biobuzz Scout</h1>
         <p className="text-muted">FTC takımları için scouting & strateji</p>
       </div>
+      {notice && <p className="rounded-xl bg-warn/15 p-3 text-center text-sm font-semibold text-warn">{notice}</p>}
       <form onSubmit={submit} className="card grid gap-4">
         <Segmented
           options={[
@@ -71,7 +72,7 @@ export default function AuthScreen({ onAuth }) {
         </button>
       </form>
       <p className="text-center text-xs text-muted">
-        Şifreniz cihazınızdan çıkmaz; hesabınız ve takım anahtarlarınız şifrenizle şifrelenerek saklanır. Şifre unutulursa kurtarılamaz – yeni hesap açıp davet koduyla takıma yeniden katılabilirsiniz.
+        Hesabınız ve takım anahtarlarınız şifrenizle şifrelenerek saklanır. Şifrenizi unutursanız yönetici (admin) şifrenizi görebilir veya sıfırlayabilir – bu yüzden başka yerlerde kullandığınız bir şifreyi burada kullanmayın.
       </p>
     </div>
   );

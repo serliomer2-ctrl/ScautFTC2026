@@ -25,7 +25,9 @@ import Report from './components/Report.jsx';
 import { averageRecords, resolvedForStats } from './lib/consensus.js';
 import AuthScreen from './components/AuthScreen.jsx';
 import TasksHub from './components/Tasks.jsx';
-import { loadAuth, pruneSpaces, refreshProfile, sessionFor, setActive, signOut as tenantSignOut } from './lib/tenancy.js';
+import { ensureEscrow, isAdmin, isStale, loadAuth, pruneSpaces, refreshProfile, sessionFor, setActive, signOut as tenantSignOut } from './lib/tenancy.js';
+import ChangePassword from './components/ChangePassword.jsx';
+import AdminPanel from './components/AdminPanel.jsx';
 import SpacesPanel from './components/SpacesPanel.jsx';
 import ShareToRoom, { SharedPicklists } from './components/ShareToRoom.jsx';
 import HeatMap from './components/HeatMap.jsx';
@@ -102,6 +104,7 @@ export default function App() {
   });
   const [legacyPick, setLegacyPick] = useState(false);
   const [notice, setNotice] = useState('');
+  const [overlay, setOverlay] = useState(null); // 'password' | 'admin'
   // Oda silindiyse veya mentör/yönetici çıkardıysa alan listeden düşer (her senkronizasyondan sonra kontrol)
   useEffect(() => {
     if (!account) return undefined;
@@ -120,6 +123,15 @@ export default function App() {
       try {
         const cur = loadAuth();
         if (!cur) return;
+        // Şifre başka cihazda / yönetici tarafından değiştirildiyse bu cihazdaki oturumu kapat
+        if (isStale(cur)) {
+          tenantSignOut();
+          saveSession(null);
+          setSession(null);
+          setAccount(null);
+          setNotice('Şifreniz değiştirildi – yeni şifreyle tekrar giriş yapın');
+          return;
+        }
         const { auth: next, dropped } = await pruneSpaces(cur);
         if (dropped.length) {
           setAccount(next);
@@ -142,7 +154,8 @@ export default function App() {
     pullOnly()
       .then(() => refreshProfile(account))
       .then((a) => a !== account && setAccount(a))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => ensureEscrow(loadAuth() || account).catch(() => {}));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account?.userId]);
 
@@ -174,7 +187,11 @@ export default function App() {
     setAccount((a) => setActive(a, roomId));
   };
 
-  if (!account) return <AuthScreen onAuth={setAccount} />;
+  if (!account) return <AuthScreen onAuth={(a) => (setNotice(''), setAccount(a))} notice={notice} />;
+  if (account.mustChange) return <ChangePassword auth={account} forced onDone={setAccount} onSignOut={signOut} />;
+  if (overlay === 'admin' && isAdmin(account))
+    return <AdminPanel auth={account} onAuth={setAccount} onPick={pickSpace} onClose={() => setOverlay(null)} />;
+  const pwModal = overlay === 'password' ? <ChangePassword auth={account} onDone={(a) => (setAccount(a), setOverlay(null))} onClose={() => setOverlay(null)} /> : null;
   const banner = notice ? (
     <div className="fixed inset-x-0 top-3 z-[60] mx-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-warn p-3 text-sm font-bold text-black shadow-2xl">⚠ {notice}</div>
   ) : null;
@@ -198,13 +215,15 @@ export default function App() {
     return (
       <>
         {banner}
-        <SpacesPanel first auth={account} onAuth={setAccount} onPick={pickSpace} onLegacy={() => setLegacyPick(true)} />
+        {pwModal}
+        <SpacesPanel first auth={account} onAuth={setAccount} onPick={pickSpace} onLegacy={() => setLegacyPick(true)} onOverlay={setOverlay} onSignOut={signOut} />
       </>
     );
   const current = session || sessionFor(account, space);
   return (
     <>
     {banner}
+    {pwModal}
     <Room
       key={current.roomId}
       session={current}
@@ -215,12 +234,13 @@ export default function App() {
       onPick={pickSpace}
       onLegacy={() => setLegacyPick(true)}
       onSignOut={signOut}
+      onOverlay={setOverlay}
     />
     </>
   );
 }
 
-function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy, onSignOut }) {
+function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy, onSignOut, onOverlay }) {
   const [allRecords, setRecords] = useState([]);
   // Oda listesi: maç kayıtları (kind yok) + pit / görev / üyelik / katılımcı / paylaşılan not kayıtları
   const records = useMemo(() => allRecords.filter((r) => !r.kind), [allRecords]);
@@ -731,7 +751,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
           onClose={() => setShowSpaces(false)}
         />
       )}
-      {showPrefs && <PrefsPanel prefs={prefs} setPrefs={setPrefs} onClose={() => setShowPrefs(false)} auth={auth} onSignOut={onSignOut} />}
+      {showPrefs && <PrefsPanel prefs={prefs} setPrefs={setPrefs} onClose={() => setShowPrefs(false)} auth={auth} account={account} onSignOut={onSignOut} onOverlay={onOverlay} />}
 
       {SHOW_SYNC_SETTINGS && showSettings && (
         <div className="mt-3">
@@ -995,7 +1015,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
 }
 
 /* ============================ AYARLAR (Faz 5) ============================ */
-function PrefsPanel({ prefs, setPrefs, onClose, auth, onSignOut }) {
+function PrefsPanel({ prefs, setPrefs, onClose, auth, account, onSignOut, onOverlay }) {
   const set = (k, v) => setPrefs((p) => ({ ...p, [k]: v }));
   const wakeOk = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
   return (
@@ -1026,6 +1046,14 @@ function PrefsPanel({ prefs, setPrefs, onClose, auth, onSignOut }) {
             <div className="text-xs text-muted">{auth.rol === 'mentor' ? 'Mentör' : 'Üye'}{auth.gitHub ? ` · @${auth.gitHub}` : ''} · bu cihazda oturum açık</div>
           </div>
           <button className="btn-danger min-h-[44px] px-3 text-sm" onClick={() => confirm('Hesaptan çıkılsın mı? Tekrar girişte şifre gerekir.') && onSignOut()}>Hesaptan Çık</button>
+        </div>
+      )}
+      {account && onOverlay && (
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn min-h-[48px] border-2 border-line bg-raised text-sm" onClick={() => onOverlay('password')}>🔒 Şifre Değiştir</button>
+          {isAdmin(account) ? (
+            <button className="btn min-h-[48px] border-2 border-warn bg-warn/15 text-sm text-warn" onClick={() => onOverlay('admin')}>🛡 Yönetici Paneli</button>
+          ) : <span />}
         </div>
       )}
       <div className="grid gap-2">
