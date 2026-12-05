@@ -117,7 +117,8 @@ export default function SpacesPanel({ auth, onAuth, onPick, onLegacy, onClose, f
           )}
           {onLegacy && <button className="text-xs text-muted underline" onClick={onLegacy}>Eski (v1) turnuva odası aç</button>}
           {onOverlay && (
-            <div className="flex justify-center gap-4 text-xs">
+            <div className="flex flex-wrap justify-center gap-4 text-xs">
+              <button className="text-muted underline" onClick={() => onOverlay('help')}>📖 Kullanım kılavuzu</button>
               <button className="text-muted underline" onClick={() => onOverlay('password')}>🔒 Şifre değiştir</button>
               {onSignOut && <button className="text-muted underline" onClick={onSignOut}>Hesaptan çık</button>}
             </div>

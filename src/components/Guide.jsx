@@ -1,0 +1,198 @@
+import React, { useMemo, useState } from 'react';
+
+/**
+ * Uygulama içi Kullanım Kılavuzu. Herkese açıktır (scouter / üye / mentör).
+ * Not: Yönetici hesabı ve şifre görüntüleme gibi konular burada YOKTUR.
+ */
+const SECTIONS = [
+  {
+    id: 'kurulum', t: '📲 Kurulum', body: [
+      ['Telefona ekleme', 'Chrome (Android) veya Safari (iPhone) ile scout.serli.net adresini açın. Android: ⋮ → “Ana ekrana ekle”. iPhone: Paylaş → “Ana Ekrana Ekle”. Sonra ana ekrandaki simgeden açın.'],
+      ['Çevrimdışı çalışır', 'İlk açılışta internet gerekir; uygulama kendini cihaza kaydeder. Sonra salonda internet olmasa da açılır. Kamera ve QR için adres https ile açılmalıdır.'],
+      ['Güncelleme', 'Yeni sürüm, cihaz internete bağlıyken uygulamayı kapatıp açınca kendiliğinden gelir.'],
+    ],
+  },
+  {
+    id: 'hesap', t: '👤 Hesap ve giriş', body: [
+      ['Kayıt', 'İlk kez: “✨ Kayıt Ol” → Ad Soyad, kullanıcı adı/e-posta ve şifre (en az 8 karakter). Gözlemci adınız bu hesaptan otomatik alınır.'],
+      ['Giriş', 'Hesabınız varsa “🔑 Giriş Yap”. Yeni telefonda girince takımınız ve odalarınız geri gelir.'],
+      ['Şifre değiştirme', '⚙ Ayarlar → 🔒 Şifre Değiştir. İnternet gerekir; değişince diğer cihazlardaki oturum kapanır.'],
+    ],
+  },
+  {
+    id: 'takim', t: '🏁 Takım kurma ve katılma', body: [
+      ['Takım oluşturmak (mentör)', '“🏁 Takım Oluştur” → FTC numarası ve takım adı. Benzersiz bir davet kodu üretilir (ör. 19452-A8F2-K7QX). Kodu yalnızca ekibinize verin.'],
+      ['Katılmak (üye)', '“🔑 Takıma Katıl” → mentörden aldığınız kodu girin (büyük/küçük harf fark etmez).'],
+      ['Roller', 'Mentör: görev atar, üye çıkarır, üyeyi mentör yapar. Üye: maç/pit verisi girer, görev alır/devreder. Bir takımda birden fazla mentör olabilir.'],
+      ['Davet kodunu bulmak', '⇄ Alan → takım kartı → Kopyala, ya da Görevler → Mentör → Üyeler.'],
+    ],
+  },
+  {
+    id: 'alanlar', t: '🗂️ Çalışma alanları', body: [
+      ['🏠 Takım alanı', 'Davet koduyla girilir. Yalnızca takımınız görür (şifreli). Günlük çalışmanın yeri.'],
+      ['🤝 Ortak oda', 'ROOM- koduyla girilir. İttifak partnerleriyle seçtiğiniz veriyi birleştirmek için.'],
+      ['🏟 V1 turnuva odası', 'Ada göre girilen eski, şifresiz oda. Hassas veri koymayın.'],
+      ['Alan değiştirme', '⇄ Alan → istediğiniz karta dokunun. Bir kez girdiğiniz alan listede kalır; kod tekrar sorulmaz.'],
+    ],
+  },
+  {
+    id: 'arayuz', t: '🧭 Ekran düzeni ve roller', body: [
+      ['Üst başlık', 'Alan adı · rol düğmesi (📝 Scouter / 🧠 Master) · ⚙ Ayarlar · ⇄ Alan · 🔄 Senkronize Et ve durum noktası.'],
+      ['Alt menü', '📝 Scout (Maç/Detaylı/Pit) · ✅ Görevler · 📡 Sync/QR · 🏆 Takımlar · 🧠 Strateji.'],
+      ['📝 Scouter / 🧠 Master', 'Scouter veri girer. Master ayrıca Takımlar ve Strateji sekmelerini görür, QR toplar. Rolü başlıktaki düğmeyle değiştirirsiniz; cihaza özeldir.'],
+    ],
+  },
+  {
+    id: 'maconcesi', t: '▶️ Maç öncesi', body: [
+      ['Robotu seçmek', '📝 Scout → ⚡ Maç → maç numarası (14 veya Q14). Program yüklüyse 4 robot kart olarak gelir; izleyeceğinize dokunun. Yoksa takım numarasını yazıp Kırmızı/Mavi seçin. ▶ Maçı Başlat.'],
+      ['Turnuva programı', 'Strateji → Simül. → Turnuva Programı: sezon + etkinlik kodu. İnternet varken bir kez yükleyin; cihazda saklanır.'],
+      ['Yarım kalan maç', 'Telefon/uygulama kapanırsa veri kaybolmaz; açınca “Devam / Sil” sorulur.'],
+    ],
+  },
+  {
+    id: 'macekrani', t: '⏱ Maç ekranı', body: [
+      ['Fazlar', 'AUTO → TELEOP → ENDGAME kendiliğinden ilerler. Saate dokununca durur/yeniden başlar. Ekran kaydırmadan sığar.'],
+      ['Skor', '+ her skorda bir kez. TeleOp’ta döngü süresi kendiliğinden ölçülür.'],
+      ['Cezalar', '🟨 Minor / 🟥 Major: yanlış basışa karşı 0,6 sn basılı tutun. Kısa dokunuş sayılmaz.'],
+      ['Geri al / bitir', '↶ Geri Al son basışı geri alır. ✅ Bitir → özet (boş alanlar hatırlatılır) → onay → Master’a okutulacak QR açılır.'],
+    ],
+  },
+  {
+    id: 'detayli', t: '📝 Detaylı form', body: [
+      ['Ne işe yarar', 'Maç ekranıyla aynı kaydı doldurur; maçtan hemen sonra eksikleri tamamlamak için.'],
+      ['Saha haritası', 'Başlangıç ve skor noktalarını işaretleyin; bölge (Hive, Loading Zone, Garden) kendiliğinden algılanır. Noktalar ısı haritasına ve sinerji analizine gider.'],
+      ['Döngü, ceza, etiket', 'Döngü ölçer ortalama/en iyi süreyi verir; cezalar Net Katkı’ya girer; hızlı etiketler profilde uyarıya dönüşür.'],
+    ],
+  },
+  {
+    id: 'pit', t: '🔧 Pit incelemesi', body: [
+      ['Kayıt', '📝 Scout → 🔧 Pit → ➕ Yeni Pit İncelemesi. Takım no/ad, fotoğraf (otomatik küçültülür), şasi, motor, odometri, otonom rotaları, notlar.'],
+      ['🎤 Sesle yazdırma', 'Not kutusunun altında. Dil seçip konuşun; yazıya döker (Chrome’da internet gerekir).'],
+      ['🛠 Garaj durumu', 'Yedek bol / yeni kod / motor ısınması / bakımda gibi rozetler; brifinge uyarı olarak düşer. Her takıma tek pit kaydı tutulur.'],
+    ],
+  },
+  {
+    id: 'senkron', t: '🔄 Senkronizasyon', body: [
+      ['Nasıl çalışır', 'Her kayıt önce cihazda kuyruğa girer (internet olmasa da kaybolmaz), internet gelince ~45 sn’de bir ya da 🔄 ile gönderilir. Herkes aynı anda kaydedebilir; kimse kimsenin kaydını ezmez.'],
+      ['Durum noktası', '🟢 Güncel: her şey bulutta. 🟡 N işlem bekliyor: kayıtlar cihazda. 🔴 Çevrimdışı/hata: internet yok; kayıtlar güvende, birazdan tekrar denenir.'],
+    ],
+  },
+  {
+    id: 'qr', t: '📷 QR ve metin kodu', body: [
+      ['Scouter', 'Maç bitince QR açılır. Sonra: Sync/QR → 📤 Master’a Okut (Önceki/Sonraki ile bekleyen maçlar).'],
+      ['Master', 'Sync/QR’da kamera açık kalır; her okumada bip/titreşim/yeşil çerçeve. 6 telefon ~3 sn’de.'],
+      ['Yedek metin kodu', 'Işık yüzünden QR okunmazsa 📋 Hızlı Metin Kodu: Kod Oluştur → paylaş; Master: Kodu Birleştir → yapıştır. Özel alanlarda bu kod şifrelidir.'],
+    ],
+  },
+  {
+    id: 'dogrulama', t: '🧪 Çift gözlem doğrulama', body: [
+      ['Ne zaman', 'Aynı maçta aynı robotu iki kişi izlediyse. Yer: Master → Sync/QR → 🧪 Veri Doğrulama.'],
+      ['Karar', 'Uyum %90+ ise otomatik “Doğrulanmış”. Altındaysa farklar gösterilir; ⚖ Ortalamasını Al ya da 1./2. Kaydı Seç. Karar herkese senkronize olur.'],
+    ],
+  },
+  {
+    id: 'takimlar', t: '🏆 Takımlar (Master)', body: [
+      ['Görünümler', '☰ Liste (tahmini puan sırası, arama) · ▦ Galeri (pit fotoğrafı, ceza rozetleri) · 🔥 Isı haritası.'],
+      ['Takım profili', 'Fotoğraf, maç sayısı, ortalama puan ve Net Katkı; otonom/teleop/endgame dağılımı; uyarı rozetleri; telemetri (aktiflik %, ölü süre); maç maç grafik ve notlar.'],
+    ],
+  },
+  {
+    id: 'strateji', t: '🧠 Strateji (Master)', body: [
+      ['📣 Brifing', 'Sıradaki maç için sürücülere tam ekran özet: rakip tehlikesi, otonom başlangıçları, aksiyon maddeleri.'],
+      ['📋 Picklist', 'Ağırlıklı/Net Katkı’ya göre sıralama, sürükle-bırak; Seçildi/Elendi işaretleme.'],
+      ['🤝 İttifak', 'Karşılaştırma, kafa kafaya, partner önerisi ve 🧬 Sinerji/What-If (3 robotluk eleme ittifakı).'],
+      ['🎲 Simül. & 📄 Rapor', '2’ye 2 maç tahmini, FTCScout programı, 🧮 Puan Modeli (kural kitabına göre ayarlayın). Rapor: 🖨 Yazdır/PDF ve 🎤 Jüri Sunum Modu.'],
+    ],
+  },
+  {
+    id: 'gorevler', t: '✅ Görevler', body: [
+      ['Mentör', 'Görevler → Mentör → ➕ Görev Ata: 🎯 maç izleme (aralık + istasyon ya da Tüm robotlar), 🔧 pit, 🧠 özel. 📊 Takip’te canlı ilerleme; 4+ ardışık maçta yorgunluk uyarısı.'],
+      ['Üye', '📋 Görevlerim: Bekleyen/Devam/Tamamlanan. Kayıt girince görev kendiliğinden ilerler. 🔁 Devret veya havuzdan ✋ Üstlen.'],
+      ['Rozetler', 'Keskin Göz, Pit Uzmanı, 5’te 5 Seri, Maratoncu, İlk Görev.'],
+    ],
+  },
+  {
+    id: 'ortakoda', t: '🤝 Ortak oda', body: [
+      ['Oluştur / katıl', '⇄ Alan → 🤝 Ortak Oda Oluştur (ROOM- kodu) veya 🔑 Kodla Katıl.'],
+      ['Aktar', 'Takım alanında Sync → 🤝 Ortak Odaya Aktar: maç, pit, fotoğraf, picklist arasından seçin.'],
+      ['Gizlilik', 'Görevler ve picklist takımda kalır; yalnızca seçtiğiniz veri odaya gider. Başka takımın kaydı düzenlenemez.'],
+    ],
+  },
+  {
+    id: 'ayarlar', t: '⚙ Ayarlar', body: [
+      ['Tema', '🌑 OLED (varsayılan), 🌙 Koyu, ⚡ Saha (parlak salon), ☀️ Açık.'],
+      ['Tek el / uyanık', 'Sağ/sol el düzeni; maç ekranında ekranı uyanık tutma.'],
+      ['Ceza puanları', 'Minor/Major puanı Net Katkı hesabında kullanılır; kural kitabına göre ayarlayın.'],
+    ],
+  },
+  {
+    id: 'turnuva', t: '📋 Turnuva günü', body: [
+      ['Önce', 'Herkes kayıtlı ve takımda, program yüklü, puan modeli ve görevler ayarlı, bir cihaz Master, şarjlar dolu.'],
+      ['Sırasında', '⚡ Maç ekranı açık; Bitir → QR → Master; pit turları; garaj durumu güncel; maçtan önce 📣 Brifing.'],
+      ['Sonra', '🧪 Uyuşmazlıkları çöz, 📋 Picklist’i sırala, 🤝 Sinerji, 📄 Rapor, JSON/CSV yedek.'],
+    ],
+  },
+  {
+    id: 'sorun', t: '🛟 Sorun giderme', body: [
+      ['Nokta uzun süre kırmızı', 'İnternet yoksa normal; kayıtlar cihazda. QR/metin koduyla Master’a aktarın.'],
+      ['“Kod geçersiz”', 'Tireler dahil tam kodu girin; büyük/küçük harf fark etmez.'],
+      ['Kamera açılmıyor', 'Tarayıcıda kamera iznini verin; adres https ile açılmalı.'],
+      ['QR okunmuyor', 'Ekran parlaklığını artırın; olmazsa 📋 Hızlı Metin Kodu.'],
+      ['Takımlar/Strateji yok', 'Cihaz Scouter rolünde; başlıktan 🧠 Master yapın.'],
+      ['Şifremi unuttum', 'Mentörünüze başvurun.'],
+    ],
+  },
+];
+
+export default function Guide({ onClose }) {
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState({});
+  const v = q.trim().toLocaleLowerCase('tr');
+  const shown = useMemo(
+    () => SECTIONS.map((s) => ({ ...s, body: v ? s.body.filter(([h, b]) => (h + ' ' + b + ' ' + s.t).toLocaleLowerCase('tr').includes(v)) : s.body })).filter((s) => !v || s.body.length),
+    [v],
+  );
+
+  return (
+    <div className="mx-auto grid max-w-2xl gap-3 px-3 py-4">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold">📖 Kullanım Kılavuzu</h1>
+          <p className="text-sm text-muted">Biobuzz Scout · scout.serli.net</p>
+        </div>
+        <button className="btn-ghost min-h-[44px] px-3 text-sm" onClick={onClose}>Kapat</button>
+      </div>
+      <input className="input" placeholder="Ara (ör. QR, picklist, pit)" value={q} onChange={(e) => setQ(e.target.value)} />
+      {!v && (
+        <div className="flex flex-wrap gap-2">
+          {SECTIONS.map((s) => (
+            <a key={s.id} href={`#g-${s.id}`} className="rounded-full border border-line bg-raised px-3 py-1 text-xs font-semibold">{s.t}</a>
+          ))}
+        </div>
+      )}
+      {shown.map((s) => {
+        const isOpen = v ? true : open[s.id] ?? true;
+        return (
+          <section key={s.id} id={`g-${s.id}`} className="card grid gap-2 scroll-mt-3">
+            <button className="flex items-center justify-between text-left" onClick={() => setOpen((o) => ({ ...o, [s.id]: !(o[s.id] ?? true) }))}>
+              <h2 className="text-lg font-extrabold">{s.t}</h2>
+              <span className="text-muted">{isOpen ? '▾' : '▸'}</span>
+            </button>
+            {isOpen && (
+              <div className="grid gap-3">
+                {s.body.map(([h, b], i) => (
+                  <div key={i} className="grid gap-0.5">
+                    <div className="font-bold">{h}</div>
+                    <p className="text-sm text-muted">{b}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })}
+      {v && !shown.length && <p className="text-sm text-muted">Sonuç bulunamadı.</p>}
+      <p className="pt-2 text-center text-xs text-muted">Daha fazlası için mentörünüze danışın · Qubitrobotics #37677</p>
+    </div>
+  );
+}

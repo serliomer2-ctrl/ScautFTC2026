@@ -143,7 +143,8 @@ export async function login({ login, password }) {
     await pullOnly();
   } catch { /* çevrimdışı: önbellek */ }
   const id = await userIdOf(login);
-  const item = latestItem(USERS_ROOM, id);
+  const item0 = latestItem(USERS_ROOM, id);
+  const item = item0?.deleted ? null : item0;
   if (!item && normLogin(login) === ADMIN_LOGIN && password === ADMIN_INITIAL) return bootstrapAdmin(id);
   if (!item) throw new Error(navigator.onLine ? 'Kullanıcı bulunamadı' : 'Kullanıcı bulunamadı (ilk girişte internet gerekli)');
   const key = await unlockRoom(item, password);
@@ -417,7 +418,7 @@ export async function listAccounts(auth) {
   for (const o of loadQueue()) if (o.type === 'record' && o.roomId === USERS_ROOM) items.set(o.item.id, o.item);
   const out = [];
   for (const it of items.values()) {
-    if (it.kind !== 'user' || it.id === auth.userId) continue;
+    if (it.kind !== 'user' || it.deleted || it.id === auth.userId) continue;
     // Ad / kullanıcı adı artık düz metin olarak kayıtta; emanet olmasa da görünür.
     const row = { userId: it.id, adSoyad: it.adSoyad || null, login: it.login || null, createdAt: it.createdAt, updatedAt: it.updatedAt, escrowed: false };
     const esc = items.get(`esc:${it.id}`);
@@ -459,4 +460,76 @@ export async function adminEnterSpace(auth, space) {
   if (auth.spaces.some((s) => s.roomId === space.roomId)) return setActive(auth, space.roomId);
   const mine = { ...space, role: space.kind === 'team' ? 'mentor' : 'admin', viaAdmin: true };
   return saveProfile({ ...auth, spaces: [...auth.spaces, mine], active: space.roomId });
+}
+
+/* ---------------- yönetici: hesap / alan silme + istatistik ---------------- */
+/** Bu hesabın kullanıcı kaydı silinmiş mi? (admin hesabı sildiyse cihazdaki oturum kapanmalı) */
+export function isDeleted(auth) {
+  return !!(auth && latestItem(USERS_ROOM, auth.userId)?.deleted);
+}
+
+/** Admin bir kullanıcı hesabını tamamen siler (giriş yapamaz olur). Takımların verisi silinmez. */
+export async function deleteUser(auth, row) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  if (row.userId === auth.userId || row.login === ADMIN_LOGIN) throw new Error('Yönetici hesabı silinemez');
+  await requireOnline();
+  const now = new Date().toISOString();
+  // Mezar taşı: eski kopya geri gelmesin diye silindi işaretli yeni sürüm; şifreli içerik temizlenir
+  enqueue({ type: 'record', roomId: USERS_ROOM, item: { id: row.userId, kind: 'user', deleted: true, enc: null, updatedAt: now } });
+  enqueue({ type: 'record', roomId: USERS_ROOM, item: { id: `esc:${row.userId}`, kind: 'escrow', deleted: true, updatedAt: now } });
+  await syncNow();
+}
+
+/** Admin herhangi bir takım alanını / ortak odayı HERKES için siler. */
+export async function adminDeleteSpace(auth, roomId) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  enqueue({ type: 'roomDelete', roomId, by: 'Yönetici', at: new Date().toISOString() });
+  const next = { ...auth, spaces: auth.spaces.filter((s) => s.roomId !== roomId) };
+  next.active = next.spaces.some((s) => s.roomId === auth.active) ? auth.active : next.spaces[0]?.roomId || null;
+  return saveProfile(next, { force: true });
+}
+
+/**
+ * Tüm takımlar ve ortak odalar (yalnızca yönetici). Önbellekteki oda tanımlarından toplanır; bu yüzden
+ * hiçbir hesabın listelemediği odalar da görünür. Anahtar (girip okuyabilmek için) hesap profillerinden,
+ * katılımcı adları da öyle gelir. Kayıt sayısı = o odadaki şifreli kayıt adedi.
+ */
+export function adminListSpaces(auth, accounts) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  const cache = loadCache();
+  const keyOf = new Map();
+  const peopleOf = new Map();
+  for (const r of accounts || []) for (const s of r.spaces || []) {
+    if (s.key && !keyOf.has(s.roomId)) keyOf.set(s.roomId, s.key);
+    const arr = peopleOf.get(s.roomId) || [];
+    arr.push(`${r.adSoyad || '?'}${s.role === 'mentor' || s.role === 'admin' ? ' ★' : ''}`);
+    peopleOf.set(s.roomId, arr);
+  }
+  const out = [];
+  for (const [id, meta] of Object.entries(cache.rooms || {})) {
+    if (!id.startsWith('prv:') || cache.deletedRooms?.[id]) continue;
+    out.push({
+      roomId: id,
+      name: meta.name || id,
+      kind: id.startsWith('prv:room-') ? 'shared' : 'team',
+      createdBy: meta.createdBy || null,
+      count: (cache.records[id] || []).filter((r) => !r.deleted && !/^(member:|part:|task:)/.test(r.id)).length,
+      key: keyOf.get(id) || null,
+      people: peopleOf.get(id) || [],
+    });
+  }
+  return out.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, 'tr') : a.kind === 'team' ? -1 : 1));
+}
+
+/** Panel üst özeti */
+export function adminStats(accounts, spaces) {
+  const teams = spaces.filter((s) => s.kind === 'team');
+  const shared = spaces.filter((s) => s.kind === 'shared');
+  return {
+    accounts: accounts.length,
+    visible: accounts.filter((a) => a.adSoyad).length,
+    teams: teams.length,
+    shared: shared.length,
+    records: spaces.reduce((n, s) => n + (s.count || 0), 0),
+  };
 }

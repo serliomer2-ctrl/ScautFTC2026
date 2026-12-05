@@ -25,9 +25,10 @@ import Report from './components/Report.jsx';
 import { averageRecords, resolvedForStats } from './lib/consensus.js';
 import AuthScreen from './components/AuthScreen.jsx';
 import TasksHub from './components/Tasks.jsx';
-import { ensureEscrow, isAdmin, isStale, loadAuth, pruneSpaces, refreshProfile, sessionFor, setActive, signOut as tenantSignOut } from './lib/tenancy.js';
+import { ensureEscrow, isAdmin, isDeleted, isStale, loadAuth, pruneSpaces, refreshProfile, sessionFor, setActive, signOut as tenantSignOut } from './lib/tenancy.js';
 import ChangePassword from './components/ChangePassword.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
+import Guide from './components/Guide.jsx';
 import SpacesPanel from './components/SpacesPanel.jsx';
 import ShareToRoom, { SharedPicklists } from './components/ShareToRoom.jsx';
 import HeatMap from './components/HeatMap.jsx';
@@ -123,13 +124,14 @@ export default function App() {
       try {
         const cur = loadAuth();
         if (!cur) return;
-        // Şifre başka cihazda / yönetici tarafından değiştirildiyse bu cihazdaki oturumu kapat
-        if (isStale(cur)) {
+        // Şifre başka cihazda değiştirildiyse veya hesap yönetici tarafından silindiyse bu cihazdaki oturumu kapat
+        if (isStale(cur) || isDeleted(cur)) {
+          const deleted = isDeleted(cur);
           tenantSignOut();
           saveSession(null);
           setSession(null);
           setAccount(null);
-          setNotice('Şifreniz değiştirildi – yeni şifreyle tekrar giriş yapın');
+          setNotice(deleted ? 'Hesabınız kaldırıldı – bilgi için mentörünüze başvurun' : 'Şifreniz değiştirildi – yeni şifreyle tekrar giriş yapın');
           return;
         }
         const { auth: next, dropped } = await pruneSpaces(cur);
@@ -189,6 +191,7 @@ export default function App() {
 
   if (!account) return <AuthScreen onAuth={(a) => (setNotice(''), setAccount(a))} notice={notice} />;
   if (account.mustChange) return <ChangePassword auth={account} forced onDone={setAccount} onSignOut={signOut} />;
+  if (overlay === 'help') return <Guide onClose={() => setOverlay(null)} />;
   if (overlay === 'admin' && isAdmin(account))
     return <AdminPanel auth={account} onAuth={setAccount} onPick={pickSpace} onClose={() => setOverlay(null)} />;
   const pwModal = overlay === 'password' ? <ChangePassword auth={account} onDone={(a) => (setAccount(a), setOverlay(null))} onClose={() => setOverlay(null)} /> : null;
@@ -1047,6 +1050,9 @@ function PrefsPanel({ prefs, setPrefs, onClose, auth, account, onSignOut, onOver
           </div>
           <button className="btn-danger min-h-[44px] px-3 text-sm" onClick={() => confirm('Hesaptan çıkılsın mı? Tekrar girişte şifre gerekir.') && onSignOut()}>Hesaptan Çık</button>
         </div>
+      )}
+      {onOverlay && (
+        <button className="btn min-h-[48px] w-full border-2 border-line bg-raised text-sm" onClick={() => onOverlay('help')}>📖 Kullanım Kılavuzu</button>
       )}
       {account && onOverlay && (
         <div className="grid grid-cols-2 gap-2">
