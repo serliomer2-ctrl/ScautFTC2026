@@ -147,6 +147,7 @@ export async function login({ login, password }) {
   const item = item0?.deleted ? null : item0;
   if (!item && normLogin(login) === ADMIN_LOGIN && password === ADMIN_INITIAL) return bootstrapAdmin(id);
   if (!item) throw new Error(navigator.onLine ? 'Kullanıcı bulunamadı' : 'Kullanıcı bulunamadı (ilk girişte internet gerekli)');
+  if (item.banned) throw new Error(`Hesabınız engellendi${item.banReason ? ` – ${item.banReason}` : ''}`);
   const key = await unlockRoom(item, password);
   if (!key) throw new Error('Şifre hatalı');
   const profile = await decryptJSON(key, item.enc);
@@ -420,7 +421,7 @@ export async function listAccounts(auth) {
   for (const it of items.values()) {
     if (it.kind !== 'user' || it.deleted || it.id === auth.userId) continue;
     // Ad / kullanıcı adı artık düz metin olarak kayıtta; emanet olmasa da görünür.
-    const row = { userId: it.id, adSoyad: it.adSoyad || null, login: it.login || null, createdAt: it.createdAt, updatedAt: it.updatedAt, escrowed: false };
+    const row = { userId: it.id, adSoyad: it.adSoyad || null, login: it.login || null, banned: !!it.banned, banReason: it.banReason || '', createdAt: it.createdAt, updatedAt: it.updatedAt, escrowed: false };
     const esc = items.get(`esc:${it.id}`);
     if (esc) {
       try {
@@ -532,4 +533,88 @@ export function adminStats(accounts, spaces) {
     shared: shared.length,
     records: spaces.reduce((n, s) => n + (s.count || 0), 0),
   };
+}
+
+/* ---------------- yönetici: banlama + mesajlaşma ---------------- */
+const SEEN_KEY = 'bb3.msgseen';
+const loadSeen = () => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(SEEN_KEY)) || []);
+  } catch {
+    return new Set();
+  }
+};
+const saveSeen = (set) => {
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify([...set]));
+  } catch { /* depolama yok */ }
+};
+
+/** Bu hesap engellenmiş mi? Engelliyse { reason } döner, değilse null. */
+export function isBanned(auth) {
+  const it = auth && latestItem(USERS_ROOM, auth.userId);
+  return it?.banned ? { reason: it.banReason || '' } : null;
+}
+
+/** Hesabı engelle / engeli kaldır (giriş engellenir; veri silinmez, geri alınabilir). */
+export async function setBanned(auth, row, banned, reason = '') {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  if (row.login === ADMIN_LOGIN || row.userId === auth.userId) throw new Error('Yönetici hesabı engellenemez');
+  const it = latestItem(USERS_ROOM, row.userId);
+  if (!it) throw new Error('Hesap bulunamadı');
+  await requireOnline();
+  enqueue({ type: 'record', roomId: USERS_ROOM, item: { ...it, banned, banReason: banned ? reason : '', updatedAt: new Date().toISOString() } });
+  await syncNow();
+}
+
+/** Yöneticiden mesaj gönder. to = userId (tekli) veya '*' (herkese). */
+export async function sendAdminMessage(auth, to, text) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  const body = String(text || '').trim();
+  if (!body) throw new Error('Mesaj boş olamaz');
+  await requireOnline();
+  const now = new Date().toISOString();
+  enqueue({ type: 'record', roomId: USERS_ROOM, item: { id: `msg:${rand(10)}`, kind: 'msg', to: to || '*', text: body.slice(0, 2000), by: auth.adSoyad || 'Yönetici', at: now, updatedAt: now } });
+  await syncNow();
+}
+
+/** Mesajı sil (yönetici). */
+export async function deleteMessage(auth, msgId) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  enqueue({ type: 'record', roomId: USERS_ROOM, item: { id: msgId, kind: 'msg', deleted: true, updatedAt: new Date().toISOString() } });
+  await syncNow();
+}
+
+function allMessages() {
+  const map = new Map();
+  for (const it of loadCache().records[USERS_ROOM] || []) if (it.kind === 'msg') map.set(it.id, it);
+  for (const o of loadQueue()) if (o.type === 'record' && o.roomId === USERS_ROOM && o.item.kind === 'msg') map.set(o.item.id, o.item);
+  return [...map.values()].filter((m) => !m.deleted);
+}
+
+/** Yöneticinin gönderdiği tüm mesajlar (yönetici paneli için). */
+export function listSentMessages(auth) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  return allMessages().sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+}
+
+/** Bu kullanıcıya gelen mesajlar (tekli + herkese). */
+export function messagesFor(auth) {
+  if (!auth) return [];
+  return allMessages()
+    .filter((m) => m.to === '*' || m.to === auth.userId)
+    .sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+}
+
+/** Henüz kapatılmamış (okunmamış) mesajlar. */
+export function unreadMessages(auth) {
+  const seen = loadSeen();
+  return messagesFor(auth).filter((m) => !seen.has(m.id));
+}
+
+/** Mesajları okundu işaretle. */
+export function markMessagesSeen(ids) {
+  const seen = loadSeen();
+  for (const id of ids) seen.add(id);
+  saveSeen(seen);
 }

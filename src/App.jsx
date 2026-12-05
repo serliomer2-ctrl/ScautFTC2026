@@ -25,10 +25,11 @@ import Report from './components/Report.jsx';
 import { averageRecords, resolvedForStats } from './lib/consensus.js';
 import AuthScreen from './components/AuthScreen.jsx';
 import TasksHub from './components/Tasks.jsx';
-import { ensureEscrow, isAdmin, isDeleted, isStale, loadAuth, pruneSpaces, refreshProfile, sessionFor, setActive, signOut as tenantSignOut } from './lib/tenancy.js';
+import { ensureEscrow, isAdmin, isBanned, isDeleted, isStale, loadAuth, markMessagesSeen, pruneSpaces, refreshProfile, sessionFor, setActive, signOut as tenantSignOut, unreadMessages } from './lib/tenancy.js';
 import ChangePassword from './components/ChangePassword.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
 import Guide from './components/Guide.jsx';
+import Inbox from './components/Inbox.jsx';
 import SpacesPanel from './components/SpacesPanel.jsx';
 import ShareToRoom, { SharedPicklists } from './components/ShareToRoom.jsx';
 import HeatMap from './components/HeatMap.jsx';
@@ -105,7 +106,8 @@ export default function App() {
   });
   const [legacyPick, setLegacyPick] = useState(false);
   const [notice, setNotice] = useState('');
-  const [overlay, setOverlay] = useState(null); // 'password' | 'admin'
+  const [overlay, setOverlay] = useState(null); // 'password' | 'admin' | 'help'
+  const [inbox, setInbox] = useState(() => unreadMessages(loadAuth()));
   // Oda silindiyse veya mentör/yönetici çıkardıysa alan listeden düşer (her senkronizasyondan sonra kontrol)
   useEffect(() => {
     if (!account) return undefined;
@@ -124,16 +126,21 @@ export default function App() {
       try {
         const cur = loadAuth();
         if (!cur) return;
-        // Şifre başka cihazda değiştirildiyse veya hesap yönetici tarafından silindiyse bu cihazdaki oturumu kapat
-        if (isStale(cur) || isDeleted(cur)) {
-          const deleted = isDeleted(cur);
+        // Şifre değiştiyse / hesap silindiyse / engellendiyse bu cihazdaki oturumu kapat
+        const ban = isBanned(cur);
+        if (isStale(cur) || isDeleted(cur) || ban) {
+          const why = isDeleted(cur) ? 'Hesabınız kaldırıldı – bilgi için mentörünüze başvurun'
+            : ban ? `Hesabınız engellendi${ban.reason ? ` – ${ban.reason}` : ''}`
+              : 'Şifreniz değiştirildi – yeni şifreyle tekrar giriş yapın';
           tenantSignOut();
           saveSession(null);
           setSession(null);
           setAccount(null);
-          setNotice(deleted ? 'Hesabınız kaldırıldı – bilgi için mentörünüze başvurun' : 'Şifreniz değiştirildi – yeni şifreyle tekrar giriş yapın');
+          setNotice(why);
           return;
         }
+        // Yöneticiden gelen okunmamış mesajları yakala
+        setInbox(unreadMessages(cur));
         const { auth: next, dropped } = await pruneSpaces(cur);
         if (dropped.length) {
           setAccount(next);
@@ -191,6 +198,9 @@ export default function App() {
 
   if (!account) return <AuthScreen onAuth={(a) => (setNotice(''), setAccount(a))} notice={notice} />;
   if (account.mustChange) return <ChangePassword auth={account} forced onDone={setAccount} onSignOut={signOut} />;
+  const inboxModal = inbox.length && overlay !== 'admin' && overlay !== 'help' && !account.mustChange
+    ? <Inbox messages={inbox} onClose={() => { markMessagesSeen(inbox.map((m) => m.id)); setInbox([]); }} />
+    : null;
   if (overlay === 'help') return <Guide onClose={() => setOverlay(null)} />;
   if (overlay === 'admin' && isAdmin(account))
     return <AdminPanel auth={account} onAuth={setAccount} onPick={pickSpace} onClose={() => setOverlay(null)} />;
@@ -219,6 +229,7 @@ export default function App() {
       <>
         {banner}
         {pwModal}
+        {inboxModal}
         <SpacesPanel first auth={account} onAuth={setAccount} onPick={pickSpace} onLegacy={() => setLegacyPick(true)} onOverlay={setOverlay} onSignOut={signOut} />
       </>
     );
@@ -227,6 +238,7 @@ export default function App() {
     <>
     {banner}
     {pwModal}
+    {inboxModal}
     <Room
       key={current.roomId}
       session={current}
