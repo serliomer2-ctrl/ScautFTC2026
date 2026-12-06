@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { predictMatch } from '../lib/analytics.js';
 import { cachedEvent, loadEvent, searchEvents } from '../lib/ftcscout.js';
 
@@ -27,18 +27,19 @@ export default function EventSchedule({ stats, myTeam }) {
   const [err, setErr] = useState('');
   const [onlyMine, setOnlyMine] = useState(false);
 
-  async function load(c = code) {
+  async function load(c = code, silent = false) {
     if (!c.trim()) return setErr('Etkinlik kodu girin');
-    setBusy(true);
+    if (!silent) setBusy(true);
     setErr('');
     try {
       const ev = await loadEvent(season, c);
       setEvent(ev);
       setCode(ev.code);
-      setFound([]);
+      if (!silent) setFound([]);
       localStorage.setItem(PREF, JSON.stringify({ season, code: ev.code }));
     } catch (e) {
       const cached = cachedEvent(season, c);
+      if (silent) return; // arka plan yenilemesi: mevcut görünümü bozma
       if (cached) {
         setEvent(cached);
         setErr(`${e.message} – kayıtlı program gösteriliyor (${cached.fetchedAt.slice(0, 16).replace('T', ' ')})`);
@@ -60,6 +61,17 @@ export default function EventSchedule({ stats, myTeam }) {
     }
   }
 
+  // Etkinlik sürerken (oynanmamış maç var ya da program henüz yok) 2 dakikada bir sessizce yenile
+  const live = !!event && (!event.matches.length || event.matches.some((m) => !m.played));
+  useEffect(() => {
+    if (!live || !event?.code) return undefined;
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) load(event.code, true);
+    }, 120000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, event?.code, season]);
+
   const byNum = useMemo(() => Object.fromEntries(stats.map((t) => [t.num, t])), [stats]);
   const matches = (event?.matches || []).filter((m) => !onlyMine || !myTeam || [...m.red.teams, ...m.blue.teams].includes(String(myTeam)));
 
@@ -80,11 +92,11 @@ export default function EventSchedule({ stats, myTeam }) {
       <h2 className="text-lg font-bold">📅 Turnuva Programı (FTCScout)</h2>
       <div className="grid grid-cols-[90px_1fr_auto] gap-2">
         <input className="input" inputMode="numeric" value={season} onChange={(e) => setSeason(Number(e.target.value.replace(/\D/g, '')) || '')} aria-label="Sezon" />
-        <input className="input uppercase" placeholder="Etkinlik kodu (örn. TRIST)" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+        <input className="input uppercase" placeholder="Etkinlik kodu (örn. TREYQ1)" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
         <button className="btn-primary" disabled={busy} onClick={() => load()}>{busy ? '⏳' : 'Getir'}</button>
       </div>
       <div className="grid grid-cols-[1fr_auto] gap-2">
-        <input className="input" placeholder="Kodu bilmiyor musunuz? Etkinlik ara (örn. Turkey, Istanbul)" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} />
+        <input className="input" placeholder="Kodu bilmiyor musunuz? Ara (örn. Türkiye, Hisar, Istanbul)" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} />
         <button className="btn-ghost" disabled={busy} onClick={search}>🔍</button>
       </div>
       <p className="text-xs text-muted">Sezon = sezonun başladığı yıl (2026–27 sezonu için 2026).</p>
@@ -93,7 +105,7 @@ export default function EventSchedule({ stats, myTeam }) {
           {found.map((e) => (
             <button key={e.code} className="rounded-xl bg-raised p-3 text-left text-sm" onClick={() => load(e.code)}>
               <b>{e.code}</b> · {e.name}
-              <div className="text-xs text-muted">{e.city}, {e.country} · {e.start}{e.hasMatches ? '' : ' · program yok'}</div>
+              <div className="text-xs text-muted">{[e.city, e.country].filter(Boolean).join(', ')} · {e.start}{e.end && e.end !== e.start ? ` → ${e.end}` : ''}{e.hasMatches ? '' : ' · program henüz yok'}</div>
             </button>
           ))}
         </div>
@@ -104,7 +116,9 @@ export default function EventSchedule({ stats, myTeam }) {
         <>
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <b>{event.code}</b>
-            <span className="text-muted">· {event.matches.length} maç · güncelleme {event.fetchedAt.slice(11, 16)}</span>
+            {event.name && <span className="font-semibold">{event.name}</span>}
+            <span className="text-muted">· {event.matches.length} maç · {event.teams?.length || 0} takım · güncelleme {new Date(event.fetchedAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}</span>
+            <button className="btn-ghost min-h-[36px] px-3 text-xs" disabled={busy} onClick={() => load(event.code)}>↻ Yenile</button>
             {accuracy != null && <span className="rounded-full bg-ok/20 px-2 py-0.5">Tahmin isabeti %{Math.round(accuracy * 100)} ({judged.length} maç)</span>}
             {myTeam && (
               <label className="ml-auto flex items-center gap-2">
@@ -113,7 +127,23 @@ export default function EventSchedule({ stats, myTeam }) {
               </label>
             )}
           </div>
-          {!event.matches.length && <p className="text-sm text-muted">Bu etkinlik için henüz maç programı yayınlanmamış.</p>}
+          {!event.matches.length && (
+            <div className="grid gap-2">
+              <p className="text-sm text-muted">Bu etkinlik için maç programı henüz FTCScout’a yayınlanmamış. Program açıklanınca burada otomatik görünür (sayfa açıkken 2 dakikada bir kontrol edilir).</p>
+              {!!event.teams?.length && (
+                <>
+                  <p className="text-sm font-bold">Kayıtlı takımlar ({event.teams.length})</p>
+                  <div className="flex flex-wrap gap-1">
+                    {event.teams.map((t) => (
+                      <span key={t.number} className={`rounded-md bg-raised px-2 py-0.5 text-sm font-semibold ${String(myTeam) === t.number ? 'ring-2 ring-accent' : ''} ${byNum[t.number] ? '' : 'opacity-60'}`} title={byNum[t.number] ? 'Scouting verisi var' : 'Scouting verisi yok'}>
+                        {t.rank ? `${t.rank}. ` : ''}#{t.number}
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           <div className="grid gap-2">
             {rows.map(({ m, pred, complete, hit }) => (
               <div key={m.key} className="rounded-xl border border-line bg-raised p-3 text-sm">

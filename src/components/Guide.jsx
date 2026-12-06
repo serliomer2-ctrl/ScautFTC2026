@@ -102,7 +102,7 @@ const SECTIONS = [
       ['📣 Brifing', 'Sıradaki maç için sürücülere tam ekran özet: rakip tehlikesi, otonom başlangıçları, aksiyon maddeleri.'],
       ['📋 Picklist', 'Ağırlıklı/Net Katkı’ya göre sıralama, sürükle-bırak; Seçildi/Elendi işaretleme.'],
       ['🤝 İttifak', 'Karşılaştırma, kafa kafaya, partner önerisi ve 🧬 Sinerji/What-If (3 robotluk eleme ittifakı).'],
-      ['🎲 Simül. & 📄 Rapor', '2’ye 2 maç tahmini, FTCScout programı, 🧮 Puan Modeli (kural kitabına göre ayarlayın). Rapor: 🖨 Yazdır/PDF ve 🎤 Jüri Sunum Modu.'],
+      ['🎲 Simül. & 📄 Rapor', '2’ye 2 maç tahmini, FTCScout programı (etkinlik kodunu girin ya da “Türkiye”, “İstanbul”, “Hisar” gibi arayın; program yayınlanmadıysa kayıtlı takımlar görünür, sayfa açıkken 2 dk’da bir kendiliğinden yenilenir), 🧮 Puan Modeli (kural kitabına göre ayarlayın). Rapor: 🖨 Yazdır/PDF ve 🎤 Jüri Sunum Modu.'],
     ],
   },
   {

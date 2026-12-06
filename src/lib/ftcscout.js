@@ -12,20 +12,70 @@
 const BASE = 'https://api.ftcscout.org/rest/v1';
 const CACHE_KEY = (s, c) => `bb2.ftcscout.${s}.${c}`;
 
-async function get(path) {
-  let res;
-  try {
-    res = await fetch(BASE + path, { cache: 'no-store' });
-  } catch {
-    throw new Error('FTCScout’a ulaşılamadı (internet yok mu?)');
+/** Zaman aşımı + geçici hatalarda (429/5xx/ağ) yeniden deneme */
+async function get(path, tries = 3) {
+  let lastErr;
+  for (let i = 0; i < tries; i++) {
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 20000) : null;
+    let res;
+    try {
+      res = await fetch(BASE + path, { cache: 'no-store', signal: ctl?.signal });
+    } catch (e) {
+      lastErr = new Error(e?.name === 'AbortError' ? 'FTCScout yanıt vermedi (zaman aşımı)' : 'FTCScout’a ulaşılamadı (internet yok mu?)');
+      if (timer) clearTimeout(timer);
+      await new Promise((r) => setTimeout(r, 700 * 2 ** i));
+      continue;
+    }
+    if (timer) clearTimeout(timer);
+    if (res.status === 404) throw new Error('Etkinlik bulunamadı – sezon yılını ve etkinlik kodunu kontrol edin');
+    if (res.status === 429 || res.status >= 500) {
+      lastErr = new Error(`FTCScout şu an meşgul (${res.status}) – birazdan tekrar deneyin`);
+      await new Promise((r) => setTimeout(r, 700 * 2 ** i));
+      continue;
+    }
+    if (!res.ok) throw new Error(`FTCScout hatası (${res.status})`);
+    return res.json();
   }
-  if (res.status === 404) throw new Error((await res.text()) || 'Bulunamadı');
-  if (!res.ok) throw new Error(`FTCScout hatası (${res.status})`);
-  return res.json();
+  throw lastErr || new Error('FTCScout’a ulaşılamadı');
 }
 
-export const searchEvents = (season, text) =>
-  get(`/events/search/${season}?limit=20${text ? `&searchText=${encodeURIComponent(text)}` : ''}`);
+/** Ülke adı yazılırsa bölge koduyla da aranır (ör. "Türkiye" → TR); arama metni etkinlik adında geçer */
+const REGION_ALIASES = {
+  tr: 'TR', turkey: 'TR', turkiye: 'TR',
+  // Türkiye'deki etkinliklerde "şehir" alanı çoğu zaman ilçedir (Eyüpsultan, Tuzla…) → il adı bölgeyle aranır
+  istanbul: 'TR', ankara: 'TR', izmir: 'TR', bursa: 'TR', antalya: 'TR', kocaeli: 'TR', konya: 'TR',
+  eskisehir: 'TR', gaziantep: 'TR', adana: 'TR', kayseri: 'TR', samsun: 'TR', trabzon: 'TR', mersin: 'TR',
+};
+const norm = (t) => String(t || '').trim().toLocaleLowerCase('tr').replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c');
+
+export async function searchEvents(season, text) {
+  const q = String(text || '').trim();
+  const region = REGION_ALIASES[norm(q)] || (/^[A-Za-z]{2}$/.test(q) ? q.toUpperCase() : null);
+  const calls = [get(`/events/search/${season}?limit=50${q ? `&searchText=${encodeURIComponent(q)}` : ''}`)];
+  if (region) calls.push(get(`/events/search/${season}?limit=100&region=${region}`).catch(() => []));
+  const lists = await Promise.all(calls);
+  const seen = new Map();
+  for (const e of [...(lists[1] || []), ...lists[0]]) if (!seen.has(e.code)) seen.set(e.code, e);
+  const nq = norm(q);
+  const hit = (e) => {
+    if (!q) return 0;
+    if (region) return e.regionCode === region || String(e.regionCode || '').startsWith(region) ? 0 : 1; // ülke araması: yalnızca bölge kodu
+    return [e.name, e.city, e.venue, e.address, e.state, e.code].some((v) => norm(v).includes(nq)) ? 0 : 1;
+  };
+  const all = [...seen.values()];
+  // Gerçek eşleşme varsa FTCScout'un alakasız bulanık sonuçlarını gösterme
+  const pool = all.some((e) => hit(e) === 0) ? all.filter((e) => hit(e) === 0) : all;
+  const today = new Date().toISOString().slice(0, 10);
+  // Devam eden / yaklaşan etkinlikler üstte (yakın tarih önce), sonra geçmişler (yeniden eskiye)
+  const when = (e) => ((e.end || e.start || '') >= today ? 0 : 1);
+  return pool
+    .sort((a, b) =>
+      when(a) - when(b) ||
+      (when(a) === 0 ? (a.start || '').localeCompare(b.start || '') : (b.start || '').localeCompare(a.start || '')),
+    )
+    .slice(0, 40);
+}
 
 const levelPrefix = (lvl) => ({ Quals: 'Q', Semis: 'SF', Finals: 'F', DoubleElim: 'P', Playoffs: 'P' }[lvl] || (lvl || 'M').slice(0, 2));
 
@@ -58,13 +108,22 @@ export function normalizeMatch(m) {
 
 export async function loadEvent(season, code) {
   const c = code.trim().toUpperCase();
-  const [matches, teams] = await Promise.all([get(`/events/${season}/${c}/matches`), get(`/events/${season}/${c}/teams`).catch(() => [])]);
+  const [matches, teams, info] = await Promise.all([
+    get(`/events/${season}/${c}/matches`),
+    get(`/events/${season}/${c}/teams`).catch(() => []),
+    get(`/events/${season}/${c}`).catch(() => null),
+  ]);
   const data = {
     season,
     code: c,
+    name: info?.name || null,
+    start: info?.start || null,
+    end: info?.end || null,
     fetchedAt: new Date().toISOString(),
-    matches: matches.map(normalizeMatch).sort((a, b) => (a.time || '').localeCompare(b.time || '')),
-    teams: teams.map((t) => ({ number: String(t.teamNumber), rank: t.stats?.rank ?? null, wins: t.stats?.wins, losses: t.stats?.losses, ties: t.stats?.ties })),
+    matches: (matches || []).map(normalizeMatch).sort((a, b) => (a.time || '').localeCompare(b.time || '')),
+    teams: (teams || [])
+      .map((t) => ({ number: String(t.teamNumber), rank: t.stats?.rank ?? null, wins: t.stats?.wins, losses: t.stats?.losses, ties: t.stats?.ties }))
+      .sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || Number(a.number) - Number(b.number)),
   };
   try {
     localStorage.setItem(CACHE_KEY(season, c), JSON.stringify(data));
