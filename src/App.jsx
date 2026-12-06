@@ -43,8 +43,9 @@ import { DEFAULT_SCORING, PROXY_URL, SHOW_SYNC_SETTINGS, SYNC_INTERVAL_MS } from
 import { emptyRecord, migrate, validate } from './schema.js';
 import { teamStats } from './lib/analytics.js';
 import { isPractice } from './lib/matchKind.js';
-import { FtcTeamHistory, ScoutVsReal } from './components/FtcScoutInfo.jsx';
-import { DraftSim, FinalRanking, MatchAnimator, RecordCheck } from './components/SimTools.jsx';
+import { FtcTeamHistory, OfficialMatches, ScoutVsReal } from './components/FtcScoutInfo.jsx';
+import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
+import { LiveWatcher } from './components/LiveWatch.jsx';
 import { encodeRecord, roomRecords } from './lib/rooms.js';
 import { enqueue, loadLastSync, loadQueue, loadSession, loadToken, saveSession, subscribe, syncNow } from './lib/store.js';
 import {
@@ -865,6 +866,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
         {sync.error && <p className="mt-1 text-xs text-bad">{sync.error}</p>}
       </header>
 
+      <LiveWatcher myTeam={prefs.myTeam} hidden={!!mm?.active} />
       {!showActivity && !mm?.active && (
         <ActivityToasts items={actToasts} onDismiss={dismissAct} onOpen={() => (setShowActivity(true), setActUnread(0), setActToasts([]))} />
       )}
@@ -1055,7 +1057,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
         {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && (
           <TeamProfileCard t={stats.find((t) => t.num === selectedTeam)} pit={pitByTeam[selectedTeam]} onToggleAlert={togglePitAlert} scoring={prefs.scoring} />
         )}
-        {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && <FtcTeamHistory num={selectedTeam} />}
+        {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && <><FtcTeamHistory num={selectedTeam} /><OfficialMatches num={selectedTeam} /></>}
         {tab === 'teams' && !selectedTeam && (
           <div className="mb-3 grid grid-cols-4 gap-1 rounded-2xl bg-surface p-1">
             {[
@@ -1117,6 +1119,11 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
         )}
 
         {tab === 'draft' && <DraftSim stats={stats} myTeam={prefs.myTeam} />}
+        {tab === 'draft' && (
+          <div className="mt-4">
+            <PlayoffSim stats={stats} myTeam={prefs.myTeam} />
+          </div>
+        )}
         {tab === 'predict' && (
           <div className="mb-4">
             <MatchAnimator stats={stats} myTeam={prefs.myTeam} />

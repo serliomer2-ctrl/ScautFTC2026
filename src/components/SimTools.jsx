@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { checkRecords, draft, gauss, rng, scaleFactor, simulateRankings, teamModel, winProb } from '../lib/sim.js';
+import { realPlayoffs, simulateBracket, supported } from '../lib/bracket.js';
 import { FtcBadge, FtcEventBar, ftcSummary, useFtcEvent } from './FtcScoutInfo.jsx';
 
 const f1 = (v) => (v == null || !Number.isFinite(v) ? '—' : Math.round(v * 10) / 10);
@@ -288,6 +289,35 @@ export function FinalRanking({ stats, myTeam }) {
 }
 
 /* ======================= İTTİFAK SEÇİMİ SİMÜLATÖRÜ ======================= */
+const rankedOf = (teams) => [...teams].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999)).map((t) => t.number);
+function makeValue(by, teams, ftcTeams, stats, byNum, scale) {
+  const maxOpr = Math.max(1e-9, ...teams.map((t) => t.opr ?? 0));
+  const maxOur = Math.max(1e-9, ...stats.map((t) => t.points * scale));
+  return (n) => {
+    const o = ftcTeams[n]?.opr;
+    const s = byNum[n] ? byNum[n].points * scale : null;
+    const vo = o != null ? o / maxOpr : null;
+    const vs = s != null ? s / maxOur : null;
+    if (by === 'opr') return vo ?? vs ?? 0;
+    if (by === 'scout') return vs ?? (vo != null ? vo * 0.8 : 0);
+    return vo != null && vs != null ? 0.5 * vo + 0.5 * vs : vo ?? vs ?? 0;
+  };
+}
+/** Seçim simülatörünün (kayıtlı ayarlar + girilen gerçek seçimler) tahmin ettiği ittifaklar */
+function predictedAlliances(ev, stats, ftcTeams, byNum, scale) {
+  const teams = ev?.teams || [];
+  if (!teams.length) return null;
+  const sv = lsGet(`bb2.draft.${ev.code}`, {});
+  const d = draft({
+    ranked: rankedOf(teams),
+    value: makeValue(sv.by || 'mix', teams, ftcTeams, stats, byNum, scale),
+    alliances: sv.alliances || defaultAlliances(teams.length),
+    size: sv.size || 2,
+    pickLog: sv.log || [],
+  });
+  return d.alliances;
+}
+
 export function DraftSim({ stats, myTeam }) {
   const ftc = useFtcEvent();
   const { byNum, scale } = useModels(stats, ftc);
@@ -307,21 +337,14 @@ export function DraftSim({ stats, myTeam }) {
     setLog(s.log || []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code]);
-  useEffect(() => lsSet(K, { alliances, size, by, log }), [K, alliances, size, by, log]);
+  useEffect(() => {
+    lsSet(K, { alliances, size, by, log });
+    window.dispatchEvent(new Event('bb-draft'));
+  }, [K, alliances, size, by, log]);
 
   const mine = String(myTeam || '');
-  const ranked = [...teams].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999)).map((t) => t.number);
-  const maxOpr = Math.max(1e-9, ...teams.map((t) => t.opr ?? 0));
-  const maxOur = Math.max(1e-9, ...stats.map((t) => t.points * scale));
-  const value = (n) => {
-    const o = ftc.teams[n]?.opr;
-    const s = byNum[n] ? byNum[n].points * scale : null;
-    const vo = o != null ? o / maxOpr : null;
-    const vs = s != null ? s / maxOur : null;
-    if (by === 'opr') return vo ?? vs ?? 0;
-    if (by === 'scout') return vs ?? (vo != null ? vo * 0.8 : 0);
-    return vo != null && vs != null ? 0.5 * vo + 0.5 * vs : vo ?? vs ?? 0;
-  };
+  const ranked = rankedOf(teams);
+  const value = makeValue(by, teams, ftc.teams, stats, byNum, scale);
   const d = useMemo(() => (ranked.length ? draft({ ranked, value, alliances, size, pickLog: log }) : null), [ranked.join(), alliances, size, by, log, ftc.teams, stats]); // eslint-disable-line react-hooks/exhaustive-deps
   const cur = d?.steps[d.nextIndex];
   const avail = d ? ranked.filter((n) => !d.steps.slice(0, d.nextIndex).some((s) => s.team === n) && !d.captains.slice(0, (cur?.alliance ?? 0) + 1).includes(n)) : [];
@@ -432,6 +455,94 @@ export function RecordCheck({ stats, scoring }) {
             {x.recs && <span className="block text-xs text-muted">Gözlemciler: {x.recs.map((r) => `#${r.match.teamNumber} ${r.scouter || '?'}`).join(', ')}</span>}
           </div>
         ))
+      )}
+    </section>
+  );
+}
+
+/* ======================= PLAYOFF AĞACI TAHMİNİ ======================= */
+export function PlayoffSim({ stats, myTeam }) {
+  const ftc = useFtcEvent();
+  const { byNum, scale, modelOf } = useModels(stats, ftc);
+  const [bo3, setBo3] = useState(() => lsGet('bb2.playoff.bo3', false));
+  const [res, setRes] = useState(null);
+  const mine = String(myTeam || '');
+  const ev = ftc.ev;
+  const [draftVer, setDraftVer] = useState(0);
+  useEffect(() => {
+    const on = () => setDraftVer((v) => v + 1);
+    window.addEventListener('bb-draft', on);
+    return () => window.removeEventListener('bb-draft', on);
+  }, []);
+  // Önce gerçek playoff ittifakları (FTCScout), yoksa seçim simülatörünün tahmini
+  const src = useMemo(() => {
+    if (!ev) return null;
+    for (const n of [6, 4, 2]) {
+      const r = realPlayoffs(ev, n);
+      if (r?.alliances) return { alliances: r.alliances, winners: r.winners, real: true };
+    }
+    const pa = predictedAlliances(ev, stats, ftc.teams, byNum, scale);
+    return pa ? { alliances: pa, winners: {}, real: false } : null;
+  }, [ev, stats, ftc.teams, byNum, scale, draftVer]);
+  const n = src?.alliances?.length || 0;
+  function run() {
+    lsSet('bb2.playoff.bo3', bo3);
+    setRes(simulateBracket(src.alliances, modelOf, { finalBestOf3: bo3, winners: src.winners, seed: Date.now() & 0xffff }));
+  }
+  useEffect(() => setRes(null), [src]);
+  const myA = src?.alliances?.findIndex((a) => a.includes(mine)) ?? -1;
+  const aName = (k) => `A${k + 1}${k === myA ? ' ⭐' : ''}`;
+  return (
+    <section className="card grid gap-3">
+      <h2 className="text-lg font-bold">🏆 Playoff Ağacı Tahmini</h2>
+      {!src ? (
+        <p className="text-sm text-muted">FTCScout etkinliğini yükleyin; ittifaklar gerçek playoff maçlarından ya da yukarıdaki seçim simülatöründen alınır.</p>
+      ) : !supported(n) ? (
+        <p className="text-sm text-muted">{n} ittifaklı ağaç desteklenmiyor (2, 4 ve 6 ittifak destekleniyor). Seçim simülatöründe ittifak sayısını değiştirin.</p>
+      ) : (
+        <>
+          <p className="text-xs text-muted">
+            {src.real ? '✓ Gerçek ittifaklar ve bitmiş maç sonuçları FTCScout’tan.' : 'İttifaklar seçim simülatörünün tahmini (gerçek seçimleri yukarıda girdikçe güncellenir).'} Çift eleme: bir ittifak 2. mağlubiyetinde elenir.
+          </p>
+          <div className="grid gap-1 text-sm">
+            {src.alliances.map((a, k) => (
+              <div key={k} className={`rounded-lg px-2 py-1 ${k === myA ? 'bg-warn/20 font-bold' : 'bg-raised'}`}>{aName(k)}: #{a.join(' + #')}</div>
+            ))}
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="h-5 w-5" checked={bo3} onChange={(e) => setBo3(e.target.checked)} /> Final 3 maçta 2 galibiyet (kapalı: tek maç)
+          </label>
+          <button className="btn-primary" onClick={run}>🎲 Playoff’u 3000 kez oynat</button>
+          {res && (
+            <>
+              <div className="grid gap-1">
+                <div className="grid grid-cols-[1fr_64px_64px] px-2 text-[11px] font-bold text-muted"><span>İttifak</span><span className="text-right">Final</span><span className="text-right">Şampiyon</span></div>
+                {[...res.alliances].sort((a, b) => b.champ - a.champ).map((a) => (
+                  <div key={a.i} className={`grid grid-cols-[1fr_64px_64px] items-center rounded-xl p-2 text-sm ${a.i === myA ? 'bg-warn/20 font-bold' : 'bg-raised'}`}>
+                    <span>{aName(a.i)} <span className="text-xs text-muted">#{a.teams.join('+')}</span></span>
+                    <span className="text-right tabular-nums">{pct(a.final)}</span>
+                    <span className="text-right font-black tabular-nums text-accent">{pct(a.champ)}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="grid gap-1">
+                <div className="text-sm font-bold">Maç maç</div>
+                {res.matches.map((m) => {
+                  const side = (l) => l.slice(0, 2).map((x) => `${aName(x.k)}${x.p < 0.995 ? ` ${pct(x.p)}` : ''}`).join(' / ');
+                  const mineIn = myA >= 0 && (m.red.some((x) => x.k === myA) || m.blue.some((x) => x.k === myA));
+                  return (
+                    <div key={m.i} className={`rounded-xl p-2 text-sm ${mineIn ? 'border-2 border-warn' : 'bg-raised'}`}>
+                      <b>{m.label}</b> <span className="text-xs text-muted">({m.rs} – {m.bs})</span>
+                      <div><span className="text-red-alliance">{side(m.red)}</span> vs <span className="text-blue-alliance">{side(m.blue)}</span></div>
+                      <div className="text-xs">{m.known ? '✓ oynandı · ' : ''}kazanan: {m.win.slice(0, 2).map((x) => `${aName(x.k)} ${pct(x.p)}`).join(' · ')}</div>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-muted">Kaynaklar: A = ittifak, W2 = 2. maçın galibi, L2 = 2. maçın mağlubu. Takım güçleri FTCScout OPR’ı ya da ölçekli scouting.</p>
+            </>
+          )}
+        </>
       )}
     </section>
   );

@@ -93,18 +93,32 @@ export function normalizeMatch(m) {
       .sort((a, b) => String(a.station).localeCompare(String(b.station)))
       .map((t) => String(t.teamNumber));
     const s = m.scores?.[color.toLowerCase()];
+    // Robot bazlı resmi alanlar: adı 1/2 ile biten sayısal alanlar (ör. autoParkPoints1 → 1. istasyon)
+    const robots = teams.map((_, i) =>
+      s
+        ? Object.fromEntries(
+            Object.entries(s)
+              .filter(([k, v]) => typeof v === 'number' && new RegExp(`\\D${i + 1}$`).test(k))
+              .map(([k, v]) => [k.slice(0, -1), v]),
+          )
+        : null,
+    );
     return {
       teams,
       score: s?.totalPoints ?? null,
       scoreNp: s?.totalPointsNp ?? null,
       auto: s?.autoPoints ?? null,
       tele: s?.dcPoints ?? null,
+      pen: s?.penaltyPointsByOpp ?? null,
+      bonusRp: s ? Object.keys(s).filter((k) => /Rp$/.test(k) && s[k] === true) : [],
+      robots: s ? robots : null,
     };
   };
   return {
     key: `${m.tournamentLevel}-${m.series}-${m.id}`,
     label: `${levelPrefix(m.tournamentLevel)}${m.tournamentLevel === 'Quals' ? m.id : `${m.series || ''}-${m.id}`}`,
     level: m.tournamentLevel,
+    series: m.series ?? 0,
     played: !!m.hasBeenPlayed,
     time: m.actualStartTime || m.scheduledStartTime || null,
     red: side('Red'),

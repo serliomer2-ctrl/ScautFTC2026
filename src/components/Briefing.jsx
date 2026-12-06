@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { labelOf } from '../schema.js';
 import { predictMatch } from '../lib/analytics.js';
 import { ftcSummary, useFtcEvent } from './FtcScoutInfo.jsx';
+import { liveOn, setLive } from './LiveWatch.jsx';
+import { OpponentReport } from './OpponentReport.jsx';
 import { KIND_LABEL, pairSynergy, zoneProfile } from '../lib/synergy.js';
 import { PIT_ALERTS } from './PitScouting.jsx';
 import { f1 } from './TeamsView.jsx';
@@ -84,6 +86,13 @@ function actions(ours, theirs, mine, pred, ourColor) {
 export default function Briefing({ stats, pitByTeam, myTeam }) {
   const ftc = useFtcEvent();
   const ev = ftc.ev;
+  const [live, setLiveState] = useState(liveOn);
+  useEffect(() => {
+    const f = () => setLiveState(liveOn());
+    window.addEventListener('bb-live-toggle', f);
+    return () => window.removeEventListener('bb-live-toggle', f);
+  }, []);
+  const [report, setReport] = useState(false);
   const mine = String(myTeam || '');
   const upcoming = (ev?.matches || []).filter((m) => !m.played);
   const myNext = upcoming.filter((m) => [...m.red.teams, ...m.blue.teams].includes(mine));
@@ -145,6 +154,7 @@ export default function Briefing({ stats, pitByTeam, myTeam }) {
     <div className="grid gap-3">
       <div className="flex items-center gap-2">
         <h2 className="flex-1 text-2xl font-black">📣 Maç Brifingi {m ? m.label : ''}</h2>
+        <button className="btn-ghost px-3" onClick={() => setReport(true)} title="Yazdırılabilir rakip raporu">🖨</button>
         <button className="btn-ghost px-3" onClick={() => setFull(!full)}>{full ? '✕ Kapat' : '⛶ Tam ekran'}</button>
       </div>
       {pred && (
@@ -188,6 +198,9 @@ export default function Briefing({ stats, pitByTeam, myTeam }) {
           <div className="flex items-center gap-2">
             <h2 className="flex-1 text-base font-bold">⏰ Sıradaki maçımız</h2>
             <button className="btn-ghost min-h-[40px] px-3 text-sm" disabled={ftc.busy} onClick={ftc.refresh}>{ftc.busy ? '⏳' : '↻ Program'}</button>
+            <button className={`min-h-[40px] rounded-xl px-3 text-sm font-bold ${live ? 'bg-accent text-accent-fg' : 'bg-raised text-muted'}`} aria-pressed={live} onClick={() => setLive(!live)} title="Canlı takip: sonuç, sıralama ve 10 dk kala bildirimi">
+              🔔 {live ? 'Canlı' : 'Kapalı'}
+            </button>
           </div>
           {nextMine ? (
             <button className="text-left" onClick={() => setKey(nextMine.key)}>
@@ -240,6 +253,23 @@ export default function Briefing({ stats, pitByTeam, myTeam }) {
           </div>
         )}
       </section>
+      {report && (
+        <OpponentReport
+          ev={ev}
+          match={m}
+          red={red}
+          blue={blue}
+          mine={mine}
+          ourColor={ourColor}
+          briefs={Object.fromEntries([...R, ...B].map((x) => [x.n, x.b]))}
+          ftcTeams={ftc.teams}
+          pitByTeam={pitByTeam}
+          pred={pred}
+          oprPred={oprPred}
+          actions={acts}
+          onClose={() => setReport(false)}
+        />
+      )}
       {(R.length > 0 || B.length > 0) &&
         (full ? <div className="fixed inset-0 z-50 overflow-y-auto bg-black p-4 pt-[max(1rem,env(safe-area-inset-top))]">{body}</div> : <section className="rounded-2xl bg-black p-3">{body}</section>)}
     </div>

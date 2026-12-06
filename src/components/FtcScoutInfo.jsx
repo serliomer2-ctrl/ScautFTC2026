@@ -297,3 +297,69 @@ export function ScoutVsReal({ stats, scoring, onOpen }) {
     </div>
   );
 }
+
+/* ---------- Resmi maç kaydı (FTCScout sonuçlarından otomatik) ---------- */
+const ROBOT_LABELS = {
+  autoLeave: 'Oto çıkış', autoLeavePoints: 'Oto çıkış p', autoParkPoints: 'Oto park p', autoPark: 'Oto park',
+  dcParkPoints: 'TeleOp park p', dcPark: 'TeleOp park', endParkPoints: 'Endgame park p', endPark: 'Endgame park',
+};
+const prettyKey = (k) => ROBOT_LABELS[k] || k.replace(/([A-Z])/g, ' $1').replace(/^dc/, 'TeleOp').replace(/^auto/, 'Oto').trim();
+
+/** Takımın etkinlikteki resmi maçları: canlı modda (🔔) ~2 dakikada bir kendiliğinden güncellenir. */
+export function OfficialMatches({ num }) {
+  const { ev } = useFtcEvent();
+  const n = String(num);
+  const rows = useMemo(() => {
+    if (!ev?.matches) return [];
+    return ev.matches
+      .map((m) => {
+        const color = m.red.teams.includes(n) ? 'red' : m.blue.teams.includes(n) ? 'blue' : null;
+        if (!color) return null;
+        const me = m[color];
+        const op = m[color === 'red' ? 'blue' : 'red'];
+        const idx = me.teams.indexOf(n);
+        const res = !m.played || me.score == null ? null : me.score > op.score ? 'G' : me.score < op.score ? 'M' : 'B';
+        return { m, color, me, op, res, partner: me.teams.filter((t) => t !== n), robot: me.robots?.[idx] || null };
+      })
+      .filter(Boolean);
+  }, [ev, n]);
+  if (!ev || !rows.length) return null;
+  const played = rows.filter((r) => r.res);
+  const tally = (c) => played.filter((r) => r.res === c).length;
+  const avg = played.length ? played.reduce((s, r) => s + (r.me.scoreNp ?? r.me.score), 0) / played.length : null;
+  return (
+    <section className="card mt-3">
+      <h3 className="font-black">📋 Resmi Maç Kaydı <span className="text-sm font-normal text-muted">({ev.code})</span></h3>
+      <p className="text-xs text-muted">FTCScout resmi sonuçlarından otomatik oluşur; scouting istatistiklerine karışmaz.</p>
+      {played.length > 0 && (
+        <p className="mt-1 text-sm">
+          {played.length} maç · <b className="text-ok">{tally('G')}G</b>-<b className="text-bad">{tally('M')}M</b>-{tally('B')}B · ittifak ort. {f1(avg)} p (cezasız)
+        </p>
+      )}
+      <ul className="mt-2 grid gap-1.5">
+        {rows.map(({ m, color, me, op, res, partner, robot }) => (
+          <li key={m.key} className={`rounded-lg border-l-4 bg-raised p-2 text-sm ${color === 'red' ? 'border-red-500' : 'border-blue-500'}`}>
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <b>{m.label}</b>
+              {res ? (
+                <span className={res === 'G' ? 'font-bold text-ok' : res === 'M' ? 'font-bold text-bad' : 'font-bold'}>
+                  {res === 'G' ? 'Kazandı' : res === 'M' ? 'Kaybetti' : 'Berabere'} {me.score}–{op.score}
+                </span>
+              ) : (
+                <span className="text-muted">oynanmadı{m.time ? ` · ${new Date(m.time).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}` : ''}</span>
+              )}
+              <span className="text-muted">partner #{partner.join(', #') || '—'} · rakip #{op.teams.join(' + #')}</span>
+            </div>
+            {res && (
+              <div className="text-xs text-muted">
+                Oto {me.auto ?? '—'} · TeleOp {me.tele ?? '—'}{me.pen ? ` · ceza +${me.pen}` : ''}
+                {me.bonusRp?.length ? ` · bonus RP: ${me.bonusRp.length}` : ''}
+                {robot && Object.keys(robot).length > 0 && ` · Robot: ${Object.entries(robot).map(([k, v]) => `${prettyKey(k)} ${v}`).join(', ')}`}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
