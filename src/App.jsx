@@ -44,6 +44,7 @@ import { emptyRecord, migrate, validate } from './schema.js';
 import { teamStats } from './lib/analytics.js';
 import { isPractice } from './lib/matchKind.js';
 import { FtcTeamHistory, OfficialMatches, ScoutVsReal } from './components/FtcScoutInfo.jsx';
+import { StreamScout } from './components/StreamScout.jsx';
 import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
 import { LiveWatcher } from './components/LiveWatch.jsx';
 import { encodeRecord, roomRecords } from './lib/rooms.js';
@@ -68,7 +69,7 @@ const MAIN = [
   { id: 'tasks', icon: '✅', label: 'Görevler', subs: [['tasks', 'Görevler']] },
   { id: 'sync', icon: '📡', label: 'Sync / QR', subs: [['list', 'Sync']] },
   { id: 'teams', icon: '🏆', label: 'Takımlar', subs: [['teams', 'Takımlar']], master: true },
-  { id: 'strategy', icon: '🧠', label: 'Strateji', subs: [['brief', '📣 Brifing'], ['picklist', '📋 Liste'], ['alliance', '🤝 İttifak'], ['draft', '🎯 Seçim'], ['predict', '🎲 Simül.'], ['report', '📄 Rapor']], master: true },
+  { id: 'strategy', icon: '🧠', label: 'Strateji', subs: [['brief', '📣 Brifing'], ['picklist', '📋 Liste'], ['alliance', '🤝 İttifak'], ['draft', '🎯 Seçim'], ['predict', '🎲 Simül.'], ['report', '📄 Rapor'], ['stream', '📺 Yayın']], master: true },
 ];
 const mainOf = (leaf) => MAIN.find((m) => m.subs.some(([id]) => id === leaf)) || MAIN[0];
 
@@ -306,6 +307,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   // Faz 6: mentör görevleri (oda kayıtlarında kind: 'task')
   const tasks = useMemo(() => allRecords.filter((r) => r.kind === 'task'), [allRecords]);
   const pitRecords = useMemo(() => allRecords.filter((r) => r.kind === 'pit'), [allRecords]);
+  const aiRecords = useMemo(() => allRecords.filter((r) => r.kind === 'ai'), [allRecords]);
   const pitByTeam = useMemo(() => Object.fromEntries(pitRecords.map((r) => [String(r.team?.number), r])), [pitRecords]);
   const [confirming, setConfirming] = useState(false);
   const history = useRef([]); // Geri Al (Undo) yığını
@@ -897,7 +899,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
 
       <main className="mt-4">
         {mainOf(tab).subs.length > 1 && (
-          <div className="mb-4 grid gap-1 rounded-2xl bg-surface p-1" style={{ gridTemplateColumns: `repeat(${mainOf(tab).subs.length}, minmax(0,1fr))` }}>
+          <div className="mb-4 grid gap-1 rounded-2xl bg-surface p-1" style={{ gridTemplateColumns: `repeat(${mainOf(tab).subs.length > 6 ? Math.ceil(mainOf(tab).subs.length / 2) : mainOf(tab).subs.length}, minmax(0,1fr))` }}>
             {mainOf(tab).subs.map(([id, label]) => (
               <button
                 key={id}
@@ -1089,6 +1091,18 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
 
         {tab === 'report' && (
           <Report stats={stats} rawRecords={records} pitRecords={pitRecords} groups={consensus.groups} scoring={prefs.scoring} myTeam={prefs.myTeam} session={session} team={myTeam ? { number: myTeam.teamNumber, name: myTeam.teamName } : null} />
+        )}
+
+        {tab === 'stream' && (
+          <StreamScout
+            aiRecords={aiRecords}
+            records={records}
+            flash={flash}
+            onPush={async (r) => {
+              await pushRecord({ ...r, roomId: session.roomId }, { silent: r.kind === 'ai' });
+              runSync();
+            }}
+          />
         )}
 
         {tab === 'brief' && <Briefing stats={stats} pitByTeam={pitByTeam} myTeam={prefs.myTeam} />}

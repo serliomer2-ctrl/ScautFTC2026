@@ -19,7 +19,12 @@
  *   DATA_PATH       (Text)    isteğe bağlı, varsayılan scouting_data.json
  *   DATA_BRANCH     (Text)    isteğe bağlı, boş = varsayılan dal
  *   ALLOWED_ORIGIN  (Text)    örn. https://serliomer2-ctrl.github.io  (virgülle birden fazla)
+ *   ANTHROPIC_API_KEY (Secret) isteğe bağlı – canlı yayından yapay zekâ ile maç okuma (/ai, bkz. ai.js)
+ *
+ * Dağıtım: worker.js ai.js'i içe aktarır; tek dosya için `npm run build:worker` (esbuild) çıktısını yükleyin.
  */
+
+import { handleAi } from './ai.js';
 
 const MAX_OPS = 200;
 const MAX_ITEM_BYTES = 32 * 1024;
@@ -53,7 +58,8 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/' || url.pathname === '/health')
-        return json({ ok: true, app: 'biobuzz-scout-sync', version: 3, config: { token: !!env.GITHUB_TOKEN, owner: env.DATA_OWNER || null, repo: env.DATA_REPO || null, allowedOrigin: env.ALLOWED_ORIGIN || null } });
+        return json({ ok: true, app: 'biobuzz-scout-sync', version: 4, config: { ai: !!env.ANTHROPIC_API_KEY, token: !!env.GITHUB_TOKEN, owner: env.DATA_OWNER || null, repo: env.DATA_REPO || null, allowedOrigin: env.ALLOWED_ORIGIN || null } });
+      if (request.method === 'POST' && url.pathname === '/ai') return await handleAi(request, env, json);
       if (!env.GITHUB_TOKEN || !env.DATA_OWNER || !env.DATA_REPO) return json({ error: 'Worker ayarları eksik (GITHUB_TOKEN / DATA_OWNER / DATA_REPO)' }, 500);
       if (request.method === 'GET' && url.pathname === '/data') {
         // Dosyayı okumadan/ayrıştırmadan akış olarak ilet (CPU ≈ 0); uygulama zaten normalize ediyor
