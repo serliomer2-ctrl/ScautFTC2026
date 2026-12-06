@@ -135,6 +135,9 @@ export async function handleAi(request, env, json) {
   } catch (e) {
     if (e instanceof Anthropic.AuthenticationError) return json({ error: 'Anthropic API anahtarı geçersiz' }, 502);
     if (e instanceof Anthropic.RateLimitError) return json({ error: 'Yapay zekâ hız sınırı – birazdan tekrar' }, 429);
+    if (e instanceof Anthropic.BadRequestError && /credit balance/i.test(e.message))
+      return json({ error: 'Anthropic hesabında kredi yok – console.anthropic.com → Plans & Billing bölümünden kredi yükleyin' }, 402);
+    if (e instanceof Anthropic.PermissionDeniedError) return json({ error: 'Anthropic API anahtarının bu modele erişimi yok' }, 403);
     if (e instanceof Anthropic.BadRequestError) return json({ error: `Yapay zekâ isteği reddedildi: ${e.message}` }, 400);
     if (e instanceof Anthropic.APIError) return json({ error: `Yapay zekâ hatası (${e.status ?? '?'})` }, 502);
     throw e;

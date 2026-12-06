@@ -159,7 +159,10 @@ export function StreamScout({ aiRecords, records, onPush, flash }) {
       if (e.usage) spend(e.usage, m);
       setStatus(`Hata: ${e.message}`);
       addLog(e.message, 'bad');
-      if (e.status === 501 || e.status === 429) stop();
+      if ([400, 402, 403, 413, 429, 501].includes(e.status) || /anahtar/i.test(e.message)) {
+        stop();
+        addLog('Okuma durduruldu – sorunu giderip yeniden başlatın', 'warn');
+      }
     } finally {
       busy.current = false;
     }
