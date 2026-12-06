@@ -33,6 +33,8 @@ import Inbox from './components/Inbox.jsx';
 import SpacesPanel from './components/SpacesPanel.jsx';
 import ShareToRoom, { SharedPicklists } from './components/ShareToRoom.jsx';
 import HeatMap from './components/HeatMap.jsx';
+import { ActivityPanel, ActivityToasts } from './components/Activity.jsx';
+import { activityRecord, createCoalescer, describe, RECENT_MS } from './lib/activity.js';
 import { loadCache, pullOnly, subscribe as subscribeStore } from './lib/store.js';
 import { taskProgress } from './lib/tasks.js';
 import { cachedEvent } from './lib/ftcscout.js';
@@ -332,6 +334,11 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   const [filter, setFilter] = useState('');
   const [selectedTeam, setSelectedTeam] = useState(null);
   const [toast, setToast] = useState(null);
+  // Ekip etkinliği: başkalarının yaptıkları bildirim olarak gelir (kenar = yapan kişinin rengi)
+  const [loaded, setLoaded] = useState(false);
+  const [actToasts, setActToasts] = useState([]);
+  const [showActivity, setShowActivity] = useState(false);
+  const [actUnread, setActUnread] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
   const toastTimer = useRef(null);
@@ -357,6 +364,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
     roomRecords(session).then(({ records, failed }) => {
       setRecords(records);
       setUndecryptable(failed);
+      setLoaded(true);
     });
   }, [session]);
   useEffect(() => {
@@ -405,6 +413,63 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
       document.removeEventListener('visibilitychange', vis);
     };
   }, [runSync]);
+
+  /* ---------- Ekip etkinliği ---------- */
+  const actorName =
+    space?.kind === 'shared' && myTeam ? `${account.adSoyad} (#${myTeam.teamNumber})` : account.adSoyad || session.scouter || 'Biri';
+  const byIdRef = useRef(new Map());
+  byIdRef.current = useMemo(() => new Map(allRecords.map((r) => [r.id, r])), [allRecords]);
+  const actCtx = useRef({});
+  actCtx.current = { session, userId: account.userId, by: actorName, runSync };
+  // Art arda yapılan işlemler (birleştirme, içe aktarma…) tek bildirimde toplanır
+  const actLog = useRef(null);
+  if (!actLog.current)
+    actLog.current = createCoalescer(async (items) => {
+      const c = actCtx.current;
+      const a = activityRecord({ roomId: c.session.roomId, userId: c.userId, by: c.by, items });
+      enqueue({ type: 'record', roomId: c.session.roomId, item: await encodeRecord(c.session, a) });
+      c.runSync();
+    });
+  useEffect(() => () => actLog.current?.flush(), []); // alandan çıkarken bekleyeni yaz
+
+  const activities = useMemo(
+    () =>
+      allRecords
+        .filter((r) => r.kind === 'activity' && Date.now() - Date.parse(r.at || 0) < RECENT_MS)
+        .sort((a, b) => (b.at || '').localeCompare(a.at || '')),
+    [allRecords],
+  );
+  // Görülen etkinlik kimlikleri cihazda tutulur (saat farkından etkilenmez). İlk açılışta eskiler bildirilmez.
+  useEffect(() => {
+    if (!loaded) return;
+    const key = `bb3.act.seen.${session.roomId}`;
+    let seen;
+    try {
+      seen = JSON.parse(localStorage.getItem(key));
+    } catch {
+      seen = null;
+    }
+    const ids = activities.map((a) => a.id);
+    const save = (list) => {
+      try {
+        localStorage.setItem(key, JSON.stringify(list.filter((id) => ids.includes(id)).slice(0, 400)));
+      } catch { /* depolama kapalı */ }
+    };
+    if (!Array.isArray(seen)) return save(ids); // bu cihazda bu alan ilk kez açıldı
+    const known = new Set(seen);
+    const fresh = activities.filter((a) => !known.has(a.id) && a.userId !== account.userId);
+    if (fresh.length) {
+      setActToasts((t) => [...fresh.slice(0, 3), ...t.filter((x) => !fresh.some((f) => f.id === x.id))].slice(0, 3));
+      setActUnread((n) => n + fresh.length);
+    }
+    save([...ids.filter((id) => known.has(id) || activities.find((a) => a.id === id))]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activities, loaded]);
+  const dismissAct = useCallback((id) => setActToasts((t) => t.filter((x) => x.id !== id)), []);
+  const activityPeople = useMemo(
+    () => (space?.kind === 'team' ? memberRecs.map((m) => ({ id: m.userId, name: m.adSoyad })) : []),
+    [space, memberRecs],
+  );
 
   function update(section, key, value) {
     // Geri Al için önceki hali sakla; aynı metin alanına art arda yazmayı tek adım say
@@ -459,8 +524,10 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  async function pushRecord(r) {
+  async function pushRecord(r, opts = {}) {
+    const prev = byIdRef.current.get(r.id);
     enqueue({ type: 'record', roomId: session.roomId, item: await encodeRecord(session, r) });
+    if (!opts.silent) actLog.current.add(describe(prev, r));
   }
 
   async function save() {
@@ -764,12 +831,30 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
             <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusColor}`} />
             <span className="truncate text-muted">{statusText}</span>
           </button>
+          <button
+            className="btn-ghost relative min-h-[40px] w-11 shrink-0 px-0"
+            onClick={() => (setShowActivity(true), setActUnread(0), setActToasts([]))}
+            title="Ekip etkinliği"
+            aria-label={`Ekip etkinliği${actUnread ? ` (${actUnread} yeni)` : ''}`}
+          >
+            🔔
+            {actUnread > 0 && (
+              <span className="absolute -right-1 -top-1 grid h-5 min-w-[20px] place-items-center rounded-full bg-bad px-1 text-[11px] font-extrabold text-white">{actUnread > 9 ? '9+' : actUnread}</span>
+            )}
+          </button>
           <button className="btn-primary min-h-[40px] px-3 text-sm" onClick={() => runSync(true)} disabled={sync.busy}>
             {sync.busy ? '⏳' : '🔄'} Senkronize Et
           </button>
         </div>
         {sync.error && <p className="mt-1 text-xs text-bad">{sync.error}</p>}
       </header>
+
+      {!showActivity && !mm?.active && (
+        <ActivityToasts items={actToasts} onDismiss={dismissAct} onOpen={() => (setShowActivity(true), setActUnread(0), setActToasts([]))} />
+      )}
+      {showActivity && (
+        <ActivityPanel activities={activities} meId={account.userId} myName={actorName} people={activityPeople} onClose={() => setShowActivity(false)} />
+      )}
 
       {showSpaces && (
         <SpacesPanel

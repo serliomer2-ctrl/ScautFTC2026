@@ -78,6 +78,15 @@ const SECTIONS = [
     ],
   },
   {
+    id: 'etkinlik', t: '🔔 Ekip etkinliği ve renkler', body: [
+      ['Ne zaman bildirim gelir?', 'Aynı takımda (ya da ortak/turnuva odasında) biri maç veya pit kaydı ekleyince, düzenleyince, silince, gözlemleri birleştirince ya da görev atayıp tamamlayınca alandaki herkese bildirim gider.'],
+      ['Renkler', 'Her kişinin sabit bir rengi vardır. Bildirim kartının kenarı, işi yapan kişinin rengindedir; kimin yaptığı bir bakışta anlaşılır. 🔔 akışının üstünde kimin hangi renk olduğu yazar.'],
+      ['Nerede görünür?', 'Yeni bildirimler ekranın üstünde birkaç saniye görünür; üstte 🔔 düğmesindeki kırmızı sayı okunmamış bildirimlerdir. 🔔 ile son 14 günün tüm akışı açılır.'],
+      ['Toplu işlemler', 'Birleştirme ya da içe aktarma gibi art arda yapılan işlemler tek bildirimde toplanır.'],
+      ['Ne zaman ulaşır?', 'Bildirim senkronizasyonla gelir: uygulama açıkken birkaç saniye–1 dakika içinde. Uygulama kapalıyken telefona bildirim gönderilmez; açınca 🔔’da görünür.'],
+    ],
+  },
+  {
     id: 'qr', t: '📷 QR ve metin kodu', body: [
       ['Scouter', 'Maç bitince QR açılır. Sonra: Sync/QR → 📤 Master’a Okut (Önceki/Sonraki ile bekleyen maçlar).'],
       ['Master', 'Sync/QR’da kamera açık kalır; her okumada bip/titreşim/yeşil çerçeve. 6 telefon ~3 sn’de.'],
