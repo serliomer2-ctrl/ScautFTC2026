@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { cachedEvent } from '../lib/ftcscout.js';
 import { formatMatchInput, isPractice, switchKind } from '../lib/matchKind.js';
 import { QUICK_TAGS } from './MatchExtras.jsx';
+import { Arrange, Box, useLbl, useOpts } from '../lib/custom.jsx';
 
 /**
  * OfflineScout tarzı SIFIR KAYDIRMA maç ekranı.
@@ -379,7 +380,8 @@ function HoldButton({ label, count, tone, onHold }) {
 }
 
 /* ----------------------------- kart bileşenleri ----------------------------- */
-function Stepper({ label, value, onChange, step = 1, max = 99, big = false, suffix = '', hint }) {
+function Stepper({ label: label0, value, onChange, step = 1, max = 99, big = false, suffix = '', hint, cid }) {
+  const label = useLbl(cid, label0);
   const hand = useContext(HandCtx);
   const left = hand === 'left';
   return (
@@ -400,9 +402,11 @@ function Stepper({ label, value, onChange, step = 1, max = 99, big = false, suff
   );
 }
 
-function Choice({ label, options, value, onChange, cols }) {
+function Choice({ label: label0, options: options0, value, onChange, cols, cid, span }) {
+  const label = useLbl(cid, label0);
+  const options = useOpts(cid, options0);
   return (
-    <div className="rounded-2xl border border-line bg-surface p-1.5 [@media(min-height:720px)]:p-2">
+    <div className={`rounded-2xl border border-line bg-surface p-1.5 [@media(min-height:720px)]:p-2 ${span ? 'col-span-2' : ''}`}>
       <div className="px-1 pb-1 text-sm font-bold text-muted">{label}</div>
       <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${cols || options.length}, minmax(0,1fr))` }}>
         {options.map((o) => {
@@ -431,7 +435,9 @@ function AutoPhase({ rec, update, patch, stamp }) {
   const a = rec.auto;
   return (
     <div className="grid grid-flow-row-dense grid-cols-2 gap-1.5 [@media(min-height:720px)]:gap-2">
+      <Arrange group="match.auto">
       <Stepper
+        cid="match.auto.tips"
         big
         label="Otonom Tip"
         value={a.tipCount}
@@ -442,45 +448,46 @@ function AutoPhase({ rec, update, patch, stamp }) {
           })
         }
       />
-      <Choice label="Otonom var mı?" options={YN} value={a.hasAuto} onChange={(v) => update('auto', 'hasAuto', v)} />
-      <Choice label="Yardımsız Tip" options={YN} value={a.soloTip} onChange={(v) => update('auto', 'soloTip', v)} />
-      <div className="col-span-2">
-        <Choice
-          label="Sonuç"
-          options={[
-            { value: 'success', label: 'Başarılı', tone: 'bg-ok text-black' },
-            { value: 'partial', label: 'Kısmen', tone: 'bg-warn text-black' },
-            { value: 'fail', label: 'Başarısız', tone: 'bg-bad text-white' },
-          ]}
-          value={a.success}
-          onChange={(v) => update('auto', 'success', v)}
-        />
-      </div>
-      <div className="col-span-2">
-        <Choice
-          label="Başlangıç"
-          options={[
-            { value: 'hive', label: 'Hive' },
-            { value: 'flower', label: 'Flower' },
-            { value: 'middle', label: 'Orta' },
-          ]}
-          value={a.startPosition}
-          onChange={(v) => update('auto', 'startPosition', v)}
-        />
-      </div>
-      <div className="col-span-2">
-        <Choice
-          label="Topu nereden alıyor?"
-          options={[
-            { value: 'garden', label: 'Garden' },
-            { value: 'flower', label: 'Flower' },
-            { value: 'both', label: 'İkisi' },
-            { value: 'none', label: 'Almıyor' },
-          ]}
-          value={a.pickupSource}
-          onChange={(v) => update('auto', 'pickupSource', v)}
-        />
-      </div>
+      <Choice cid="match.auto.has" label="Otonom var mı?" options={YN} value={a.hasAuto} onChange={(v) => update('auto', 'hasAuto', v)} />
+      <Choice cid="match.auto.solo" label="Yardımsız Tip" options={YN} value={a.soloTip} onChange={(v) => update('auto', 'soloTip', v)} />
+      <Choice
+        span
+        cid="match.auto.result"
+        label="Sonuç"
+        options={[
+          { value: 'success', label: 'Başarılı', tone: 'bg-ok text-black' },
+          { value: 'partial', label: 'Kısmen', tone: 'bg-warn text-black' },
+          { value: 'fail', label: 'Başarısız', tone: 'bg-bad text-white' },
+        ]}
+        value={a.success}
+        onChange={(v) => update('auto', 'success', v)}
+      />
+      <Choice
+        span
+        cid="match.auto.start"
+        label="Başlangıç"
+        options={[
+          { value: 'hive', label: 'Hive' },
+          { value: 'flower', label: 'Flower' },
+          { value: 'middle', label: 'Orta' },
+        ]}
+        value={a.startPosition}
+        onChange={(v) => update('auto', 'startPosition', v)}
+      />
+      <Choice
+        span
+        cid="match.auto.pickup"
+        label="Topu nereden alıyor?"
+        options={[
+          { value: 'garden', label: 'Garden' },
+          { value: 'flower', label: 'Flower' },
+          { value: 'both', label: 'İkisi' },
+          { value: 'none', label: 'Almıyor' },
+        ]}
+        value={a.pickupSource}
+        onChange={(v) => update('auto', 'pickupSource', v)}
+      />
+      </Arrange>
     </div>
   );
 }
@@ -489,6 +496,7 @@ function TeleopPhase({ rec, patch, update, state, setState }) {
   const t = rec.teleop;
   const cycles = rec.cycles || [];
   const avg = cycles.length ? cycles.reduce((s, x) => s + x, 0) / cycles.length : null;
+  const cycleLbl = useLbl('match.teleop.cycle', 'Döngü');
 
   // "+" = skor: Tip artar VE son skordan bu yana geçen süre döngü olarak kaydedilir (tek Geri Al adımı)
   function score(v) {
@@ -507,12 +515,13 @@ function TeleopPhase({ rec, patch, update, state, setState }) {
 
   return (
     <div className="grid grid-flow-row-dense grid-cols-2 gap-1.5 [@media(min-height:720px)]:gap-2">
-      <Stepper big label="TeleOp Tip" hint="+ = skor (döngü otomatik)" value={t.tipCount} onChange={score} />
-      <Stepper label="Tek seferde taşıma" value={t.carryCapacity} onChange={(v) => update('teleop', 'carryCapacity', v)} max={20} />
-      <Stepper label="İsabet" value={t.accuracy} step={10} max={100} suffix="%" onChange={(v) => update('teleop', 'accuracy', v)} />
-      <div className="col-span-2 grid grid-cols-[1fr_auto] items-center gap-2 rounded-2xl border border-line bg-surface p-3">
+      <Arrange group="match.teleop">
+      <Stepper cid="match.teleop.tips" big label="TeleOp Tip" hint="+ = skor (döngü otomatik)" value={t.tipCount} onChange={score} />
+      <Stepper cid="match.teleop.carry" label="Tek seferde taşıma" value={t.carryCapacity} onChange={(v) => update('teleop', 'carryCapacity', v)} max={20} />
+      <Stepper cid="match.teleop.accuracy" label="İsabet" value={t.accuracy} step={10} max={100} suffix="%" onChange={(v) => update('teleop', 'accuracy', v)} />
+      <Box cid="match.teleop.cycle" cname="Döngü" className="col-span-2 grid grid-cols-[1fr_auto] items-center gap-2 rounded-2xl border border-line bg-surface p-3">
         <div>
-          <div className="text-sm font-bold text-muted">Döngü</div>
+          <div className="text-sm font-bold text-muted">{cycleLbl}</div>
           <div className="text-lg font-extrabold tabular-nums">
             {cycles.length} döngü · ort. {avg ? `${avg.toFixed(1)} sn` : '—'}
             {cycles.length > 0 && <span className="ml-2 text-sm font-normal text-muted">son {cycles[cycles.length - 1].toFixed(1)} sn</span>}
@@ -521,9 +530,10 @@ function TeleopPhase({ rec, patch, update, state, setState }) {
         <button type="button" className="btn-ghost min-h-[48px] px-3 text-sm" onClick={() => setState({ ...state, lastScoreAt: Date.now() })} title="Robot parçayı almaya şimdi başladı">
           ⟲ Sıfırla
         </button>
-      </div>
-      <Choice label="Oto hizalama" options={YN} value={t.autoAim} onChange={(v) => update('teleop', 'autoAim', v)} />
-      <Choice label="Sürücü asistanı" options={YN} value={t.driverAssist} onChange={(v) => update('teleop', 'driverAssist', v)} />
+      </Box>
+      <Choice cid="match.teleop.aim" label="Oto hizalama" options={YN} value={t.autoAim} onChange={(v) => update('teleop', 'autoAim', v)} />
+      <Choice cid="match.teleop.assist" label="Sürücü asistanı" options={YN} value={t.driverAssist} onChange={(v) => update('teleop', 'driverAssist', v)} />
+      </Arrange>
     </div>
   );
 }
@@ -531,11 +541,14 @@ function TeleopPhase({ rec, patch, update, state, setState }) {
 function EndgamePhase({ rec, update, patch, stamp }) {
   const e = rec.endgame;
   const tags = rec.tags || [];
+  const driverLbl = useLbl('match.end.driver', 'Sürücü');
+  const tagsLbl = useLbl('match.end.tags', 'Hızlı etiketler');
   return (
     <div className="grid grid-flow-row-dense grid-cols-2 gap-1.5 [@media(min-height:720px)]:gap-2">
-      <Choice label="Flower planı" options={YN} value={e.flowerPlanned} onChange={(v) => update('endgame', 'flowerPlanned', v)} />
-      <div className="rounded-2xl border border-line bg-surface p-1.5 [@media(min-height:720px)]:p-2">
-        <div className="px-1 pb-1 text-sm font-bold text-muted">Sürücü</div>
+      <Arrange group="match.end">
+      <Choice cid="match.end.plan" label="Flower planı" options={YN} value={e.flowerPlanned} onChange={(v) => update('endgame', 'flowerPlanned', v)} />
+      <Box cid="match.end.driver" cname="Sürücü" className="rounded-2xl border border-line bg-surface p-1.5 [@media(min-height:720px)]:p-2">
+        <div className="px-1 pb-1 text-sm font-bold text-muted">{driverLbl}</div>
         <div className="grid grid-cols-5">
           {[1, 2, 3, 4, 5].map((n) => (
             <button key={n} type="button" aria-label={`${n} yıldız`} onClick={() => update('teleop', 'driverRating', rec.teleop.driverRating === n ? 0 : n)} className={`min-h-[48px] text-3xl ${n <= rec.teleop.driverRating ? 'text-warn' : 'text-line'}`}>
@@ -543,26 +556,26 @@ function EndgamePhase({ rec, update, patch, stamp }) {
             </button>
           ))}
         </div>
-      </div>
-      <div className="col-span-2">
-        <Choice
-          label="End Game Flower sonucu"
-          options={[
-            { value: 'done', label: 'Yaptı', tone: 'bg-ok text-black' },
-            { value: 'failed', label: 'Yapamadı', tone: 'bg-bad text-white' },
-            { value: 'not_attempted', label: 'Denemedi', tone: 'bg-muted text-bg' },
-          ]}
-          value={e.flowerResult}
-          onChange={(v) =>
-            patch((r) => {
-              const next = { ...r, endgame: { ...r.endgame, flowerResult: v } };
-              return v === 'done' ? withEvent(next, stamp(), 'flower_done') : v === 'failed' ? withEvent(next, stamp(), 'flower_fail') : next;
-            })
-          }
-        />
-      </div>
-      <div className="col-span-2 grid grid-cols-2 gap-1 rounded-2xl border border-line bg-surface p-1.5 [@media(min-height:720px)]:p-2">
-        <div className="col-span-2 px-1 text-sm font-bold text-muted">Hızlı etiketler</div>
+      </Box>
+      <Choice
+        span
+        cid="match.end.result"
+        label="End Game Flower sonucu"
+        options={[
+          { value: 'done', label: 'Yaptı', tone: 'bg-ok text-black' },
+          { value: 'failed', label: 'Yapamadı', tone: 'bg-bad text-white' },
+          { value: 'not_attempted', label: 'Denemedi', tone: 'bg-muted text-bg' },
+        ]}
+        value={e.flowerResult}
+        onChange={(v) =>
+          patch((r) => {
+            const next = { ...r, endgame: { ...r.endgame, flowerResult: v } };
+            return v === 'done' ? withEvent(next, stamp(), 'flower_done') : v === 'failed' ? withEvent(next, stamp(), 'flower_fail') : next;
+          })
+        }
+      />
+      <Box cid="match.end.tags" cname="Hızlı etiketler" className="col-span-2 grid grid-cols-2 gap-1 rounded-2xl border border-line bg-surface p-1.5 [@media(min-height:720px)]:p-2">
+        <div className="col-span-2 px-1 text-sm font-bold text-muted">{tagsLbl}</div>
         {QUICK_TAGS.map((t) => {
           const on = tags.includes(t.id);
           return (
@@ -582,7 +595,8 @@ function EndgamePhase({ rec, update, patch, stamp }) {
             </button>
           );
         })}
-      </div>
+      </Box>
+      </Arrange>
     </div>
   );
 }

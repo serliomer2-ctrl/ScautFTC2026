@@ -45,7 +45,8 @@ import { teamStats } from './lib/analytics.js';
 import { isPractice } from './lib/matchKind.js';
 import { FtcTeamHistory, OfficialMatches, ScoutVsReal } from './components/FtcScoutInfo.jsx';
 import { StreamScout } from './components/StreamScout.jsx';
-import { ACCENTS, DEFAULT_UI, TEXT_SIZES, applyUi } from './lib/uiPrefs.js';
+import { ACCENTS, COLOR_TOKENS, DEFAULT_UI, FONTS, TEXT_SIZES, applyUi, rgbToHex } from './lib/uiPrefs.js';
+import { Arrange, Box, CustomProvider, EMPTY_CUSTOM, EditBar, sortByOrder } from './lib/custom.jsx';
 import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
 import { LiveWatcher } from './components/LiveWatch.jsx';
 import { encodeRecord, roomRecords } from './lib/rooms.js';
@@ -73,6 +74,18 @@ const MAIN = [
   { id: 'strategy', icon: '🧠', label: 'Strateji', subs: [['brief', '📣 Brifing'], ['picklist', '📋 Liste'], ['alliance', '🤝 İttifak'], ['draft', '🎯 Seçim'], ['predict', '🎲 Simül.'], ['report', '📄 Rapor'], ['stream', '📺 Yayın']], master: true },
 ];
 const mainOf = (leaf) => MAIN.find((m) => m.subs.some(([id]) => id === leaf)) || MAIN[0];
+/** Kullanıcı özelleştirmesi uygulanmış menü: ad, ikon ve sıra (cfg = prefs.ui.custom) */
+const navLabel = (cfg, m) => cfg.labels[`nav.${m.id}`] || m.label;
+const navIcon = (cfg, m) => cfg.icons[`nav.${m.id}`] || m.icon;
+const subLabel = (cfg, id, def) => cfg.labels[`sub.${id}`] || def;
+const orderedMain = (cfg, list) => {
+  const ids = sortByOrder(list.map((m) => m.id), cfg.order.nav);
+  return ids.map((id) => list.find((m) => m.id === id));
+};
+const orderedSubs = (cfg, m, subs) => {
+  const ids = sortByOrder(subs.map(([id]) => id), cfg.order[`sub.${m.id}`]);
+  return ids.map((id) => subs.find(([x]) => x === id));
+};
 
 /** Kaydetmeden önce gizlenen / pasif alanlardaki artık verileri temizler */
 function sanitize(rec) {
@@ -331,10 +344,17 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   const lastSub = useRef({});
   const role = prefs.role === 'master' ? 'master' : 'scouter';
   const hiddenTabs = prefs.ui?.hiddenTabs || [];
-  const visibleMain = MAIN.filter((m) => (role === 'master' || !m.master) && (m.id === 'scout' || !hiddenTabs.includes(m.id) || mainOf(tab).id === m.id));
+  const custom = { ...EMPTY_CUSTOM, ...prefs.ui?.custom };
+  const setCustom = (fn) =>
+    setPrefs((p) => {
+      const cur = { ...EMPTY_CUSTOM, ...p.ui?.custom };
+      return { ...p, ui: { ...DEFAULT_UI, ...p.ui, custom: typeof fn === 'function' ? fn(cur) : fn } };
+    });
+  const [editing, setEditing] = useState(false);
+  const visibleMain = orderedMain(custom, MAIN.filter((m) => (role === 'master' || !m.master) && (m.id === 'scout' || !hiddenTabs.includes(m.id) || mainOf(tab).id === m.id)));
   const visibleSubs = (m) => {
     const subs = m.subs.filter(([id]) => !hiddenTabs.includes(id) || id === tab);
-    return subs.length ? subs : m.subs.slice(0, 1);
+    return orderedSubs(custom, m, subs.length ? subs : m.subs.slice(0, 1));
   };
   // Maç ekranı durumu (faz, saat). Uygulama yeniden açıldığında doğrudan maça atlamaz, "devam et" sorar.
   const [mm, setMmState] = useState(() => {
@@ -778,7 +798,14 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
           : `Güncel · ${ago(sync.last)}`;
 
   return (
+    <CustomProvider cfg={custom} setCfg={setCustom} editing={editing}>
     <div className="mx-auto min-h-screen max-w-3xl px-4 pb-44">
+      {editing && (
+        <EditBar
+          onDone={() => setEditing(false)}
+          onReset={() => confirm('Tüm ekran düzenlemeleri (yazılar, sıralar, gizlenenler, menü) silinsin mi?') && setCustom({ ...EMPTY_CUSTOM })}
+        />
+      )}
       <Toast toast={toast} />
       {confirming && (
         <SaveConfirm
@@ -896,7 +923,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
           onClose={() => setShowSpaces(false)}
         />
       )}
-      {showPrefs && <PrefsPanel prefs={prefs} setPrefs={setPrefs} onClose={() => setShowPrefs(false)} auth={auth} account={account} onSignOut={onSignOut} onOverlay={onOverlay} />}
+      {showPrefs && <PrefsPanel prefs={prefs} setPrefs={setPrefs} onClose={() => setShowPrefs(false)} onEdit={() => { setShowPrefs(false); setEditing(true); window.scrollTo({ top: 0 }); }} auth={auth} account={account} onSignOut={onSignOut} onOverlay={onOverlay} />}
 
       {SHOW_SYNC_SETTINGS && showSettings && (
         <div className="mt-3">
@@ -920,7 +947,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
                 }}
                 className={`min-h-[44px] rounded-xl text-sm font-bold ${tab === id ? 'bg-accent text-accent-fg' : 'text-muted'}`}
               >
-                {label}
+                {subLabel(custom, id, label)}
               </button>
             ))}
           </div>
@@ -966,8 +993,14 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
                 <button className="font-semibold underline" onClick={() => newForm()}>Vazgeç</button>
               </div>
             )}
-            <ScoutForm rec={rec} update={update} errors={errors} />
-            <MatchExtras rec={rec} update={update} />
+            <Arrange group="screen.form">
+              <Box cid="screen.form.main" cname="Detaylı scout formu" clock>
+                <ScoutForm rec={rec} update={update} errors={errors} />
+              </Box>
+              <Box cid="screen.form.extras" cname="Ek alanlar (foto, etiket, ceza…)">
+                <MatchExtras rec={rec} update={update} />
+              </Box>
+            </Arrange>
           </>
         )}
 
@@ -1015,15 +1048,11 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
 
         {tab === 'list' && (
           <div className="grid gap-4">
-            {role === 'master' ? (
-              <>
-                <MasterScanner onImport={importScanned} />
-                <ConsensusPanel groups={consensus.groups} scoring={prefs.scoring} onResolve={resolveConsensus} />
-              </>
-            ) : (
-              <ScouterQRSend records={records} scouter={session.scouter} />
-            )}
-            <div className="card grid gap-2">
+            <Arrange group="screen.list">
+            {role === 'master' && <Box cid="list.scan" cname="QR tarayıcı"><MasterScanner onImport={importScanned} /></Box>}
+            {role === 'master' && <Box cid="list.consensus" cname="Çakışan kayıtlar"><ConsensusPanel groups={consensus.groups} scoring={prefs.scoring} onResolve={resolveConsensus} /></Box>}
+            {role !== 'master' && <Box cid="list.send" cname="QR ile gönder"><ScouterQRSend records={records} scouter={session.scouter} /></Box>}
+            <Box cid="list.export" cname="Dışa / içe aktarma" className="card grid gap-2">
               <span className="label mb-0">Dışa / İçe Aktarma — {session.roomName}</span>
               <div className="grid grid-cols-3 gap-2">
                 <button className="btn-primary" onClick={() => exportCSV(exportRows)} disabled={!records.length}>⬇ Excel (CSV)</button>
@@ -1046,15 +1075,19 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
                   📦 Bu cihazdaki eski {legacyCount} kaydı bu odaya aktar
                 </button>
               )}
-            </div>
-            <QRTransfer matchRecords={[...records, ...tasks]} pitRecords={pitRecords} scouter={session.scouter} onImport={importScanned} />
-            <TextSync matchRecords={[...records, ...tasks]} pitRecords={pitRecords} session={session} onImport={importScanned} />
-            {space?.kind === 'team' && <ShareToRoom auth={account} team={space} records={records} pitRecords={pitRecords} flash={flash} />}
-            {role === 'scouter' && <p className="-mb-2 text-sm font-semibold text-muted">Benim maçlarım</p>}
-            <RecordList records={role === "master" ? records : records.filter((r) => r.scouter === session.scouter)} onEdit={edit} onDelete={remove} onUndo={undoMerge} canUndo={auth.rol === "mentor" || isAdmin(account)} filter={filter} setFilter={setFilter} />
+            </Box>
+            <Box cid="list.qr" cname="QR aktarım"><QRTransfer matchRecords={[...records, ...tasks]} pitRecords={pitRecords} scouter={session.scouter} onImport={importScanned} /></Box>
+            <Box cid="list.text" cname="Metinle aktarım"><TextSync matchRecords={[...records, ...tasks]} pitRecords={pitRecords} session={session} onImport={importScanned} /></Box>
+            {space?.kind === 'team' && <Box cid="list.share" cname="Ortak odaya paylaş"><ShareToRoom auth={account} team={space} records={records} pitRecords={pitRecords} flash={flash} /></Box>}
+            <Box cid="list.records" cname="Kayıt listesi" className="grid gap-2">
+              {role === 'scouter' && <p className="text-sm font-semibold text-muted">Benim maçlarım</p>}
+              <RecordList records={role === "master" ? records : records.filter((r) => r.scouter === session.scouter)} onEdit={edit} onDelete={remove} onUndo={undoMerge} canUndo={auth.rol === "mentor" || isAdmin(account)} filter={filter} setFilter={setFilter} />
+            </Box>
+            </Arrange>
           </div>
         )}
 
+        <Arrange group={`screen.${tab}`}>
         {practiceCount > 0 && ['teams', 'brief', 'picklist', 'alliance', 'predict', 'report'].includes(tab) && (
           <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-surface p-2 text-sm">
             <span className="flex-1">🧪 <b>{practiceCount}</b> pratik maç kaydı · istatistiklere {prefs.includePractice ? 'katılıyor' : 'katılmıyor'}</span>
@@ -1068,9 +1101,10 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
           </div>
         )}
         {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && (
-          <TeamProfileCard t={stats.find((t) => t.num === selectedTeam)} pit={pitByTeam[selectedTeam]} onToggleAlert={togglePitAlert} scoring={prefs.scoring} />
+          <Box cid="teams.profile" cname="Takım kartı"><TeamProfileCard t={stats.find((t) => t.num === selectedTeam)} pit={pitByTeam[selectedTeam]} onToggleAlert={togglePitAlert} scoring={prefs.scoring} /></Box>
         )}
-        {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && <><FtcTeamHistory num={selectedTeam} /><OfficialMatches num={selectedTeam} streamRecs={streamRecs} /></>}
+        {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && <Box cid="teams.history" cname="FTCScout geçmişi"><FtcTeamHistory num={selectedTeam} /></Box>}
+        {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && <Box cid="teams.official" cname="Resmi maç kaydı"><OfficialMatches num={selectedTeam} streamRecs={streamRecs} /></Box>}
         {tab === 'teams' && !selectedTeam && (
           <div className="mb-3 grid grid-cols-4 gap-1 rounded-2xl bg-surface p-1">
             {[
@@ -1117,10 +1151,11 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
 
         {tab === 'brief' && <Briefing stats={stats} pitByTeam={pitByTeam} myTeam={prefs.myTeam} />}
 
-        {tab === 'picklist' && <Picklist stats={stats} roomId={session.roomId} myTeam={prefs.myTeam} pitByTeam={pitByTeam} scoring={prefs.scoring} />}
-        {tab === 'picklist' && space?.kind === 'shared' && <SharedPicklists notes={notes} stats={stats} />}
+        {tab === 'picklist' && <Box cid="picklist.main" cname="Seçim listesi"><Picklist stats={stats} roomId={session.roomId} myTeam={prefs.myTeam} pitByTeam={pitByTeam} scoring={prefs.scoring} /></Box>}
+        {tab === 'picklist' && space?.kind === 'shared' && <Box cid="picklist.shared" cname="Ortak listeler"><SharedPicklists notes={notes} stats={stats} /></Box>}
 
         {tab === 'alliance' && (
+          <Box cid="alliance.main" cname="İttifak analizi">
           <AllianceView
             stats={stats}
             myTeam={prefs.myTeam}
@@ -1130,42 +1165,44 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
               setTab('teams');
             }}
           />
+          </Box>
         )}
         {tab === 'alliance' && (
-          <div className="mt-4">
+          <Box cid="alliance.h2h" cname="Takım karşılaştırma" className="mt-4">
             <HeadToHead stats={stats} pitByTeam={pitByTeam} />
-          </div>
+          </Box>
         )}
         {tab === 'alliance' && (
-          <div className="mt-4">
+          <Box cid="alliance.whatif" cname="Ya şöyle olsaydı" className="mt-4">
             <WhatIf stats={stats} myTeam={prefs.myTeam} />
-          </div>
+          </Box>
         )}
 
-        {tab === 'draft' && <DraftSim stats={stats} myTeam={prefs.myTeam} />}
+        {tab === 'draft' && <Box cid="draft.sim" cname="Seçim simülasyonu"><DraftSim stats={stats} myTeam={prefs.myTeam} /></Box>}
         {tab === 'draft' && (
-          <div className="mt-4">
+          <Box cid="draft.playoff" cname="Playoff tahmini" className="mt-4">
             <PlayoffSim stats={stats} myTeam={prefs.myTeam} />
-          </div>
+          </Box>
         )}
         {tab === 'predict' && (
-          <div className="mb-4">
+          <Box cid="predict.anim" cname="Maç animasyonu" className="mb-4">
             <MatchAnimator stats={stats} myTeam={prefs.myTeam} />
-          </div>
+          </Box>
         )}
         {tab === 'predict' && (
-          <PredictorView stats={stats} scoring={prefs.scoring} setScoring={(s) => setPrefs((p) => ({ ...p, scoring: s }))} />
+          <Box cid="predict.main" cname="Maç tahmini"><PredictorView stats={stats} scoring={prefs.scoring} setScoring={(s) => setPrefs((p) => ({ ...p, scoring: s }))} /></Box>
         )}
         {tab === 'predict' && (
-          <div className="mt-4">
+          <Box cid="predict.schedule" cname="Etkinlik programı" className="mt-4">
             <EventSchedule stats={stats} myTeam={prefs.myTeam} />
-          </div>
+          </Box>
         )}
         {tab === 'predict' && (
-          <div className="mt-4">
+          <Box cid="predict.ranking" cname="Final sıralaması" className="mt-4">
             <FinalRanking stats={stats} myTeam={prefs.myTeam} />
-          </div>
+          </Box>
         )}
+        </Arrange>
       </main>
 
       {/* Alt kısım: kaydet çubuğu (sadece formda) + sekme menüsü */}
@@ -1193,32 +1230,71 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
               className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl text-xs font-bold ${mainOf(tab).id === t.id ? 'bg-accent text-accent-fg' : 'text-muted'}`}
             >
               <span className="relative text-2xl leading-none">
-                {t.icon}
+                {navIcon(custom, t)}
                 {t.id === 'tasks' && myOpenTasks > 0 && (
                   <span className="absolute -right-3 -top-1 min-w-[18px] rounded-full bg-bad px-1 text-[10px] font-black leading-[18px] text-white">{myOpenTasks}</span>
                 )}
               </span>
-              {prefs.ui?.navLabels !== false && t.label}
+              {prefs.ui?.navLabels !== false && navLabel(custom, t)}
             </button>
           ))}
         </nav>
       </div>
     </div>
+    </CustomProvider>
   );
 }
 
 /* ============================ GÖRÜNÜM (kişiselleştirme) ============================ */
-function AppearanceSettings({ prefs, setPrefs }) {
+function AppearanceSettings({ prefs, setPrefs, onEdit }) {
   const ui = { ...DEFAULT_UI, ...prefs.ui };
+  const cfg = { ...EMPTY_CUSTOM, ...ui.custom };
   const set = (k, v) => setPrefs((p) => ({ ...p, ui: { ...DEFAULT_UI, ...p.ui, [k]: v } }));
+  const setCfg = (fn) => setPrefs((p) => ({ ...p, ui: { ...DEFAULT_UI, ...p.ui, custom: fn({ ...EMPTY_CUSTOM, ...p.ui?.custom }) } }));
+  const setMapKey = (key, k, v) =>
+    setCfg((c) => {
+      const m = { ...c[key] };
+      if (v) m[k] = v;
+      else delete m[k];
+      return { ...c, [key]: m };
+    });
   const chip = (on) => `btn min-h-[44px] border-2 px-1 text-xs ${on ? 'border-accent bg-accent text-accent-fg' : 'border-line bg-raised'}`;
   const toggleHidden = (id) => set('hiddenTabs', ui.hiddenTabs.includes(id) ? ui.hiddenTabs.filter((x) => x !== id) : [...ui.hiddenTabs, id]);
   const isMaster = prefs.role === 'master';
-  const groups = MAIN.filter((m) => isMaster || !m.master);
+  const groups = orderedMain(cfg, MAIN.filter((m) => isMaster || !m.master));
+  const move = (orderKey, ids, id, d) => {
+    const cur = sortByOrder(ids, cfg.order[orderKey]);
+    const at = cur.indexOf(id);
+    const to = at + d;
+    if (to < 0 || to >= cur.length) return;
+    const next = [...cur];
+    [next[at], next[to]] = [next[to], next[at]];
+    setCfg((c) => ({ ...c, order: { ...c.order, [orderKey]: next } }));
+  };
+  const mini = 'h-9 w-9 shrink-0 rounded-lg bg-raised text-sm disabled:opacity-30';
+  const [code, setCode] = useState('');
+  const exportCode = () => {
+    const { custom, ...rest } = ui;
+    const txt = JSON.stringify({ v: 1, ui: { ...rest, custom: cfg } });
+    setCode(txt);
+    navigator.clipboard?.writeText(txt).catch(() => {});
+  };
+  const importCode = () => {
+    try {
+      const d = JSON.parse(code.trim());
+      if (!d || d.v !== 1 || typeof d.ui !== 'object') throw new Error();
+      setPrefs((p) => ({ ...p, ui: { ...DEFAULT_UI, ...d.ui } }));
+      alert('Görünüm yüklendi.');
+    } catch {
+      alert('Kod okunamadı – tamamını yapıştırdığınızdan emin olun.');
+    }
+  };
   return (
     <details className="rounded-2xl border border-line bg-raised/40 p-3" open>
       <summary className="cursor-pointer select-none font-bold">🎨 Görünüm (bu cihaz)</summary>
       <div className="mt-3 grid gap-4">
+        <button className="btn-primary min-h-[52px] w-full" onClick={onEdit}>✏️ Ekranları düzenle</button>
+        <p className="-mt-2 text-xs text-muted">Detaylı scout, maç ekranı, pit ve diğer ekranlarda her bölümü/alanı taşıyın, gizleyin, adını, ikonunu ve seçenek yazılarını değiştirin.</p>
         <div className="grid gap-2">
           <span className="label mb-0">Vurgu rengi (düğmeler, seçili sekmeler)</span>
           <div className="flex flex-wrap gap-2">
@@ -1244,6 +1320,41 @@ function AppearanceSettings({ prefs, setPrefs }) {
                 aria-label="Özel renk seç"
               />
             </label>
+          </div>
+        </div>
+        <details className="rounded-xl bg-raised/60 p-2">
+          <summary className="cursor-pointer select-none text-sm font-bold">🖌 Tüm renkler</summary>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            {COLOR_TOKENS.map(([k, name]) => {
+              const cur = ui.colors?.[k];
+              const live = typeof window !== 'undefined' ? getComputedStyle(document.documentElement).getPropertyValue(`--${k}`) : '';
+              return (
+                <div key={k} className="flex items-center gap-2">
+                  <label className="relative h-10 w-10 shrink-0 cursor-pointer overflow-hidden rounded-lg border-2 border-line" style={{ background: cur || (live ? `rgb(${live.trim()})` : undefined) }}>
+                    <input
+                      type="color"
+                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      value={cur || (live.trim() ? rgbToHex(live) : '#000000')}
+                      onChange={(e) => set('colors', { ...ui.colors, [k]: e.target.value })}
+                      aria-label={`${name} rengi`}
+                    />
+                  </label>
+                  <span className="min-w-0 flex-1 truncate text-xs">{name}</span>
+                  {cur && (
+                    <button className="text-xs text-muted" onClick={() => { const c = { ...ui.colors }; delete c[k]; set('colors', c); }} aria-label={`${name} sıfırla`}>↺</button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <button className="btn-ghost mt-2 min-h-[40px] w-full text-xs" onClick={() => set('colors', {})}>Renkleri temaya döndür</button>
+        </details>
+        <div className="grid gap-2">
+          <span className="label mb-0">Yazı tipi</span>
+          <div className="grid grid-cols-3 gap-1">
+            {FONTS.map(([k, l, fam]) => (
+              <button key={k} className={chip(ui.font === k)} style={fam ? { fontFamily: fam } : undefined} onClick={() => set('font', k)}>{l}</button>
+            ))}
           </div>
         </div>
         <div className="grid gap-2">
@@ -1281,23 +1392,35 @@ function AppearanceSettings({ prefs, setPrefs }) {
           <input type="checkbox" className="h-6 w-6" checked={ui.navLabels} onChange={(e) => set('navLabels', e.target.checked)} />
         </label>
         <div className="grid gap-2">
-          <span className="label mb-0">Gösterilen sekmeler (kullanmadıklarınızı gizleyin)</span>
-          {groups.map((m) => (
-            <div key={m.id} className="grid gap-1">
-              <div className="flex items-center gap-2 text-sm font-bold">
-                {m.icon} {m.label}
-                {m.id !== 'scout' && (
-                  <label className="ml-auto flex items-center gap-1 text-xs font-normal text-muted">
-                    <input type="checkbox" className="h-5 w-5" checked={!ui.hiddenTabs.includes(m.id)} onChange={() => toggleHidden(m.id)} /> menüde
+          <span className="label mb-0">Menü: sekmelerin adı, ikonu, sırası ve görünürlüğü</span>
+          {groups.map((m, gi) => (
+            <div key={m.id} className="grid gap-1 rounded-xl bg-raised/60 p-2">
+              <div className="flex items-center gap-1">
+                <input className="input h-10 min-h-0 w-12 shrink-0 px-1 text-center" value={cfg.icons[`nav.${m.id}`] || ''} placeholder={m.icon} onChange={(e) => setMapKey('icons', `nav.${m.id}`, e.target.value.slice(0, 4))} aria-label={`${m.label} ikonu`} />
+                <input className="input h-10 min-h-0 min-w-0 flex-1 px-2 text-sm font-bold" value={cfg.labels[`nav.${m.id}`] || ''} placeholder={m.label} onChange={(e) => setMapKey('labels', `nav.${m.id}`, e.target.value.slice(0, 24))} aria-label={`${m.label} adı`} />
+                <button className={mini} disabled={gi === 0} onClick={() => move('nav', groups.map((g) => g.id), m.id, -1)} aria-label={`${m.label} sola taşı`}>↑</button>
+                <button className={mini} disabled={gi === groups.length - 1} onClick={() => move('nav', groups.map((g) => g.id), m.id, 1)} aria-label={`${m.label} sağa taşı`}>↓</button>
+                {m.id !== 'scout' ? (
+                  <label className="flex shrink-0 items-center gap-1 text-xs text-muted" title="Menüde göster">
+                    <input type="checkbox" className="h-5 w-5" checked={!ui.hiddenTabs.includes(m.id)} onChange={() => toggleHidden(m.id)} aria-label={`${m.label} menüde`} />
                   </label>
-                )}
+                ) : <span className="w-5 shrink-0" />}
               </div>
               {m.subs.length > 1 && (
-                <div className="flex flex-wrap gap-1">
-                  {m.subs.map(([id, label]) => (
-                    <button key={id} className={`min-h-[36px] rounded-lg border px-2 text-xs ${ui.hiddenTabs.includes(id) ? 'border-line text-muted line-through' : 'border-accent'}`} onClick={() => toggleHidden(id)}>
-                      {label}
-                    </button>
+                <div className="grid gap-1 pl-3">
+                  {orderedSubs(cfg, m, m.subs).map(([id, label], si, arr) => (
+                    <div key={id} className="flex items-center gap-1">
+                      <input
+                        className={`input h-9 min-h-0 min-w-0 flex-1 px-2 text-xs ${ui.hiddenTabs.includes(id) ? 'line-through opacity-60' : ''}`}
+                        value={cfg.labels[`sub.${id}`] || ''}
+                        placeholder={label}
+                        onChange={(e) => setMapKey('labels', `sub.${id}`, e.target.value.slice(0, 20))}
+                        aria-label={`${label} adı`}
+                      />
+                      <button className={mini} disabled={si === 0} onClick={() => move(`sub.${m.id}`, m.subs.map(([x]) => x), id, -1)} aria-label={`${label} yukarı`}>↑</button>
+                      <button className={mini} disabled={si === arr.length - 1} onClick={() => move(`sub.${m.id}`, m.subs.map(([x]) => x), id, 1)} aria-label={`${label} aşağı`}>↓</button>
+                      <button className={mini} onClick={() => toggleHidden(id)} aria-label={`${label} ${ui.hiddenTabs.includes(id) ? 'göster' : 'gizle'}`}>{ui.hiddenTabs.includes(id) ? '👁' : '🙈'}</button>
+                    </div>
                   ))}
                 </div>
               )}
@@ -1307,17 +1430,31 @@ function AppearanceSettings({ prefs, setPrefs }) {
         <label className="grid gap-1">
           <span className="label mb-0">Uygulama açılınca</span>
           <select className="input" value={ui.startTab} onChange={(e) => set('startTab', e.target.value)}>
-            {groups.flatMap((m) => m.subs.map(([id, label]) => <option key={id} value={id}>{m.subs.length > 1 ? `${m.label} › ${label}` : label}</option>))}
+            {groups.flatMap((m) => m.subs.map(([id, label]) => <option key={id} value={id}>{m.subs.length > 1 ? `${navLabel(cfg, m)} › ${subLabel(cfg, id, label)}` : navLabel(cfg, m)}</option>))}
           </select>
         </label>
-        <button className="btn-ghost min-h-[44px] text-sm" onClick={() => setPrefs((p) => ({ ...p, ui: { ...DEFAULT_UI } }))}>↺ Görünümü varsayılana döndür</button>
+        <details className="rounded-xl bg-raised/60 p-2">
+          <summary className="cursor-pointer select-none text-sm font-bold">📤 Görünümü paylaş / yükle</summary>
+          <div className="mt-2 grid gap-2">
+            <p className="text-xs text-muted">Tüm görünüm ve ekran düzenlemelerini bir koda çevirip ekip arkadaşınıza gönderebilirsiniz; o da buraya yapıştırıp “Yükle”ye basar.</p>
+            <textarea className="input min-h-[80px] font-mono text-[11px]" value={code} onChange={(e) => setCode(e.target.value)} placeholder="Kod buraya…" aria-label="Görünüm kodu" />
+            <div className="grid grid-cols-2 gap-2">
+              <button className="btn-ghost min-h-[44px] text-sm" onClick={exportCode}>📋 Kodu oluştur</button>
+              <button className="btn-ghost min-h-[44px] text-sm" disabled={!code.trim()} onClick={importCode}>📥 Yükle</button>
+            </div>
+          </div>
+        </details>
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn-ghost min-h-[44px] text-sm" onClick={() => setPrefs((p) => ({ ...p, ui: { ...DEFAULT_UI, custom: p.ui?.custom } }))}>↺ Görünümü sıfırla</button>
+          <button className="btn-ghost min-h-[44px] text-sm" onClick={() => confirm('Ekran ve menü düzenlemeleri (yazılar, sıralar, gizlenen alanlar) silinsin mi?') && setCfg(() => ({ ...EMPTY_CUSTOM }))}>↺ Düzenlemeleri sıfırla</button>
+        </div>
       </div>
     </details>
   );
 }
 
 /* ============================ AYARLAR (Faz 5) ============================ */
-function PrefsPanel({ prefs, setPrefs, onClose, auth, account, onSignOut, onOverlay }) {
+function PrefsPanel({ prefs, setPrefs, onClose, onEdit, auth, account, onSignOut, onOverlay }) {
   const set = (k, v) => setPrefs((p) => ({ ...p, [k]: v }));
   const wakeOk = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
   return (
@@ -1341,7 +1478,7 @@ function PrefsPanel({ prefs, setPrefs, onClose, auth, account, onSignOut, onOver
           ))}
         </div>
       </div>
-      <AppearanceSettings prefs={prefs} setPrefs={setPrefs} />
+      <AppearanceSettings prefs={prefs} setPrefs={setPrefs} onEdit={onEdit} />
       {auth && (
         <div className="flex items-center gap-3 rounded-2xl bg-raised p-3">
           <div className="min-w-0 flex-1">

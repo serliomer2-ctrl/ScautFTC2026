@@ -3,6 +3,7 @@ import { OPTIONS, labelOf } from '../schema.js';
 import { compressImage } from '../lib/image.js';
 import { Counter, Field, Section, Segmented, YesNoRow } from './ui.jsx';
 import MicButton from './MicButton.jsx';
+import { Arrange, Box } from '../lib/custom.jsx';
 
 /**
  * Garaj (Pit) incelemesi
@@ -195,9 +196,11 @@ function PitForm({ initial, teamNames, existing, onCancel, onSave, flash }) {
     <div className="grid gap-4">
       <button className="btn-ghost justify-self-start" onClick={onCancel}>← Pit listesi</button>
 
-      <Section title="Takım" icon="🏷️">
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Takım Numarası *">
+      <Arrange group="pit">
+      <Section cid="pit.team" clock title="Takım" icon="🏷️">
+        <Box cid="pit.team.ids" cname="Takım numarası ve adı" clock className="grid grid-cols-2 gap-3">
+          <Arrange group="pit.team.ids">
+          <Field cid="pit.team.number" clock label="Takım Numarası *">
             <input
               className="input text-xl font-bold"
               inputMode="numeric"
@@ -210,13 +213,14 @@ function PitForm({ initial, teamNames, existing, onCancel, onSave, flash }) {
               }}
             />
           </Field>
-          <Field label="Takım Adı">
+          <Field cid="pit.team.name" label="Takım Adı">
             <input className="input" value={rec.team.name} onChange={(e) => setTeam('name', e.target.value)} />
           </Field>
-        </div>
+          </Arrange>
+        </Box>
       </Section>
 
-      <Section title="Robot Fotoğrafı" icon="📸">
+      <Section cid="pit.photo" title="Robot Fotoğrafı" icon="📸">
         {p.photo ? (
           <img src={p.photo} alt="Robot" className="max-h-80 w-full rounded-xl object-contain bg-raised" />
         ) : (
@@ -232,46 +236,51 @@ function PitForm({ initial, teamNames, existing, onCancel, onSave, flash }) {
         <p className="text-xs text-muted">{photoInfo || 'Fotoğraf cihazda otomatik küçültülür (~13 KB) – senkronizasyonu yavaşlatmaz.'}</p>
       </Section>
 
-      <Section title="Teknik Özellikler" icon="⚙️">
-        <Field label="Şasi Tipi">
-          <Segmented options={OPTIONS.drivetrain} value={p.drivetrain} onChange={(v) => set('drivetrain', v)} cols={2} />
+      <Section cid="pit.tech" title="Teknik Özellikler" icon="⚙️">
+        <Arrange group="pit.tech">
+        <Field cid="pit.tech.drivetrain" label="Şasi Tipi" options={OPTIONS.drivetrain}>
+          <Segmented cid="pit.tech.drivetrain" options={OPTIONS.drivetrain} value={p.drivetrain} onChange={(v) => set('drivetrain', v)} cols={2} />
         </Field>
         {p.drivetrain === 'other' && (
-          <Field label="Diğer şasi tipi">
+          <Field cid="pit.tech.drivetrainOther" label="Diğer şasi tipi">
             <input className="input" value={p.drivetrainOther} onChange={(e) => set('drivetrainOther', e.target.value)} />
           </Field>
         )}
-        <Field label="Intake Yapısı">
-          <Segmented options={OPTIONS.intake} value={p.intake} onChange={(v) => set('intake', v)} />
+        <Field cid="pit.tech.intake" label="Intake Yapısı" options={OPTIONS.intake}>
+          <Segmented cid="pit.tech.intake" options={OPTIONS.intake} value={p.intake} onChange={(v) => set('intake', v)} />
         </Field>
-        <div className="grid gap-5 sm:grid-cols-2">
-          <Field label="Sürüş motoru sayısı">
+        <Box cid="pit.tech.motors" cname="Motor sayıları" className="grid gap-5 sm:grid-cols-2">
+          <Arrange group="pit.tech.motors">
+          <Field cid="pit.tech.driveMotors" label="Sürüş motoru sayısı">
             <Counter value={p.driveMotors} onChange={(v) => set('driveMotors', v)} max={8} />
           </Field>
-          <Field label="Toplam motor sayısı">
+          <Field cid="pit.tech.totalMotors" label="Toplam motor sayısı">
             <Counter value={p.totalMotors} onChange={(v) => set('totalMotors', v)} max={20} />
           </Field>
-        </div>
-        <YesNoRow label="Odometri (dead wheel / IMU) var mı?" value={p.odometry} onChange={(v) => set('odometry', v)} />
-        <YesNoRow label="Görüntü işleme (kamera) var mı?" value={p.vision} onChange={(v) => set('vision', v)} />
+          </Arrange>
+        </Box>
+        <YesNoRow cid="pit.tech.odometry" label="Odometri (dead wheel / IMU) var mı?" value={p.odometry} onChange={(v) => set('odometry', v)} />
+        <YesNoRow cid="pit.tech.vision" label="Görüntü işleme (kamera) var mı?" value={p.vision} onChange={(v) => set('vision', v)} />
+        </Arrange>
       </Section>
 
-      <Section title="Otonom & Sürücü" icon="🧭">
-        <Field label="Hazır otonom rota sayısı">
+      <Section cid="pit.auto" title="Otonom & Sürücü" icon="🧭">
+        <Arrange group="pit.auto">
+        <Field cid="pit.auto.routes" label="Hazır otonom rota sayısı">
           <Counter value={p.autoRoutes} onChange={(v) => set('autoRoutes', v)} max={20} />
         </Field>
-        <Field label="Otonom rotaları (kısaca)">
+        <Field cid="pit.auto.notes" label="Otonom rotaları (kısaca)">
           <textarea className="input min-h-[80px]" placeholder="örn. Sol: 3 polen + park, Sağ: 2 nektar…" value={p.autoNotes} onChange={(e) => set('autoNotes', e.target.value)} />
           <MicButton onAppend={appendTo('autoNotes')} />
         </Field>
-        <Field label="Sürücü deneyimi">
-          <Segmented options={EXPERIENCE} value={p.driverExperience} onChange={(v) => set('driverExperience', v)} />
+        <Field cid="pit.auto.exp" label="Sürücü deneyimi" options={EXPERIENCE}>
+          <Segmented cid="pit.auto.exp" options={EXPERIENCE} value={p.driverExperience} onChange={(v) => set('driverExperience', v)} />
         </Field>
-        <Field label="Pit notları">
+        <Field cid="pit.auto.pitNotes" label="Pit notları">
           <textarea className="input min-h-[96px]" placeholder="Güçlü/zayıf yönler, yedek parça, takım stratejisi…" value={p.notes} onChange={(e) => set('notes', e.target.value)} />
           <MicButton onAppend={appendTo('notes')} />
         </Field>
-        <Field label="Canlı garaj durumu">
+        <Field cid="pit.auto.alerts" label="Canlı garaj durumu">
           <div className="grid grid-cols-2 gap-2">
             {PIT_ALERTS.map((a) => {
               const on = (p.alerts || []).some((x) => x.id === a.id);
@@ -289,7 +298,9 @@ function PitForm({ initial, teamNames, existing, onCancel, onSave, flash }) {
             })}
           </div>
         </Field>
+        </Arrange>
       </Section>
+      </Arrange>
 
       <button className="btn-primary min-h-[56px] text-lg" disabled={busy} onClick={submit}>
         {busy ? '⏳' : '💾'} {rec.id ? 'Pit Kaydını Güncelle' : 'Pit Kaydını Kaydet'}

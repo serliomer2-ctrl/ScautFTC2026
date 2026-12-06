@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
+import { useIcon, useLbl, useOpts } from '../lib/custom.jsx';
 
 const cx = (...c) => c.filter(Boolean).join(' ');
 
 /** Katlanabilir kategori kartı */
-export function Section({ title, icon, children, defaultOpen = true, badge }) {
+export function Section({ title: title0, icon: icon0, children, defaultOpen = true, badge, cid }) {
   const [open, setOpen] = useState(defaultOpen);
+  const title = useLbl(cid, title0);
+  const icon = useIcon(cid, icon0);
   return (
     <section className="card">
       <button
@@ -23,7 +26,8 @@ export function Section({ title, icon, children, defaultOpen = true, badge }) {
   );
 }
 
-export function Field({ label, hint, error, children, disabled }) {
+export function Field({ label: label0, hint, error, children, disabled, cid }) {
+  const label = useLbl(cid, label0);
   return (
     <div className={cx(disabled && 'pointer-events-none opacity-40')} aria-disabled={disabled}>
       {label && <span className="label">{label}</span>}
@@ -38,7 +42,8 @@ export function Field({ label, hint, error, children, disabled }) {
  * Büyük dokunmatik seçenek düğmeleri. Seçili olana tekrar dokunmak seçimi kaldırır.
  * tone: seçeneğe özel renk sınıfı döndüren fonksiyon (ör. ittifak renkleri)
  */
-export function Segmented({ options, value, onChange, tone, cols }) {
+export function Segmented({ options: options0, value, onChange, tone, cols, cid }) {
+  const options = useOpts(cid, options0);
   return (
     <div
       className="grid gap-2"
@@ -76,6 +81,7 @@ const YN = [
 export function YesNo({ value, onChange }) {
   return (
     <Segmented
+      cid="yn"
       options={YN}
       value={value}
       onChange={onChange}
@@ -85,7 +91,8 @@ export function YesNo({ value, onChange }) {
 }
 
 /** Evet/Hayır satırı: etiket solda, düğmeler sağda (geniş ekranlarda) */
-export function YesNoRow({ label, value, onChange, disabled }) {
+export function YesNoRow({ label: label0, value, onChange, disabled, cid }) {
+  const label = useLbl(cid, label0);
   return (
     <div
       className={cx(

@@ -29,7 +29,35 @@ export const DEFAULT_UI = {
   navLabels: true,
   hiddenTabs: [],
   startTab: 'match',
+  font: 'system',
+  colors: {},
+  custom: null,
 };
+
+/** Tek tek değiştirilebilen renk tokenları (boş = temanın rengi) */
+export const COLOR_TOKENS = [
+  ['bg', 'Arka plan'],
+  ['surface', 'Kart'],
+  ['raised', 'Kutu / düğme'],
+  ['line', 'Çizgi'],
+  ['fg', 'Yazı'],
+  ['muted', 'Soluk yazı'],
+  ['accent-fg', 'Vurgu üstü yazı'],
+  ['ok', 'Başarılı'],
+  ['warn', 'Uyarı'],
+  ['bad', 'Hata'],
+  ['alliance-red', 'Kırmızı ittifak'],
+  ['alliance-blue', 'Mavi ittifak'],
+];
+export const FONTS = [
+  ['system', 'Sistem', ''],
+  ['rounded', 'Yuvarlak', 'ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, sans-serif'],
+  ['serif', 'Tırnaklı', 'ui-serif, Georgia, "Times New Roman", serif'],
+  ['mono', 'Daktilo', 'ui-monospace, "SF Mono", Menlo, Consolas, monospace'],
+  ['condensed', 'Dar', '"Roboto Condensed", "Arial Narrow", "Helvetica Neue", sans-serif'],
+];
+export const rgbToHex = (rgb) =>
+  '#' + String(rgb).trim().split(/\s+/).map((n) => Number(n).toString(16).padStart(2, '0')).join('');
 
 export const hexToRgb = (hex) => {
   const m = String(hex).match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
@@ -57,6 +85,13 @@ export function applyUi(raw) {
     root.style.removeProperty('--accent');
     root.style.removeProperty('--accent-fg');
   }
+  for (const [k] of COLOR_TOKENS) {
+    if (k === 'accent-fg' && rgb && !ui.colors?.[k]) continue;
+    const c = ui.colors?.[k] && hexToRgb(ui.colors[k]);
+    if (c) root.style.setProperty(`--${k}`, c);
+    else if (k !== 'accent-fg') root.style.removeProperty(`--${k}`);
+  }
+  root.style.fontFamily = (FONTS.find((f) => f[0] === ui.font) || FONTS[0])[2];
   root.style.fontSize = (TEXT_SIZES.find((t) => t[0] === ui.textSize) || TEXT_SIZES[1])[2];
   root.dataset.radius = ui.radius;
   root.dataset.density = ui.density;
