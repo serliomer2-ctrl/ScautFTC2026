@@ -12,18 +12,24 @@
 const BASE = 'https://api.ftcscout.org/rest/v1';
 const CACHE_KEY = (s, c) => `bb2.ftcscout.${s}.${c}`;
 
-/** Zaman aşımı + geçici hatalarda (429/5xx/ağ) yeniden deneme */
-async function get(path, tries = 3) {
+/**
+ * Zaman aşımı + geçici hatalarda (429/5xx/ağ) yeniden deneme.
+ * FTCScout yarışma günlerinde yoğunken bir cevabı ~1 dakikada verebiliyor (sonra önbellekten hızlı gelir),
+ * bu yüzden bekleme süresi uzun tutulur; zaman aşımında bir kez daha denenir (o arada FTCScout önbelleğe almış olur).
+ */
+async function get(path, tries = 3, timeoutMs = 75000) {
   let lastErr;
   for (let i = 0; i < tries; i++) {
     const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = ctl ? setTimeout(() => ctl.abort(), 20000) : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
     let res;
     try {
       res = await fetch(BASE + path, { cache: 'no-store', signal: ctl?.signal });
     } catch (e) {
-      lastErr = new Error(e?.name === 'AbortError' ? 'FTCScout yanıt vermedi (zaman aşımı)' : 'FTCScout’a ulaşılamadı (internet yok mu?)');
       if (timer) clearTimeout(timer);
+      const timeout = e?.name === 'AbortError';
+      lastErr = new Error(timeout ? 'FTCScout çok yavaş cevap veriyor (yoğun) – birazdan tekrar deneyin' : 'FTCScout’a ulaşılamadı (internet yok mu?)');
+      if (timeout && i >= 1) break; // iki uzun bekleme yeterli
       await new Promise((r) => setTimeout(r, 700 * 2 ** i));
       continue;
     }
@@ -31,7 +37,7 @@ async function get(path, tries = 3) {
     if (res.status === 404) throw new Error('Etkinlik bulunamadı – sezon yılını ve etkinlik kodunu kontrol edin');
     if (res.status === 429 || res.status >= 500) {
       lastErr = new Error(`FTCScout şu an meşgul (${res.status}) – birazdan tekrar deneyin`);
-      await new Promise((r) => setTimeout(r, 700 * 2 ** i));
+      await new Promise((r) => setTimeout(r, 1500 * 2 ** i));
       continue;
     }
     if (!res.ok) throw new Error(`FTCScout hatası (${res.status})`);
@@ -108,25 +114,41 @@ export function normalizeMatch(m) {
 
 export async function loadEvent(season, code) {
   const c = code.trim().toUpperCase();
-  const [matches, teams, info] = await Promise.all([
+  // Üç istek birbirinden bağımsız: biri yavaş/başarısız olsa da gelenler kullanılır
+  const [mR, tR, iR] = await Promise.allSettled([
     get(`/events/${season}/${c}/matches`),
-    get(`/events/${season}/${c}/teams`).catch(() => []),
-    get(`/events/${season}/${c}`).catch(() => null),
+    get(`/events/${season}/${c}/teams`),
+    get(`/events/${season}/${c}`),
   ]);
+  const cached = cachedEvent(season, c);
+  const firstErr = [mR, tR, iR].find((r) => r.status === 'rejected')?.reason;
+  if (mR.status === 'rejected' && tR.status === 'rejected' && iR.status === 'rejected') throw firstErr;
+  // Bulunamadı hatası (yanlış kod) önbellekle örtülmesin
+  if (mR.status === 'rejected' && /bulunamadı/.test(mR.reason?.message || '') && !cached) throw mR.reason;
+
+  const matches = mR.status === 'fulfilled' ? (mR.value || []).map(normalizeMatch).sort((a, b) => (a.time || '').localeCompare(b.time || '')) : null;
+  const teams = tR.status === 'fulfilled'
+    ? (tR.value || [])
+        .map((t) => ({ number: String(t.teamNumber), rank: t.stats?.rank ?? null, wins: t.stats?.wins, losses: t.stats?.losses, ties: t.stats?.ties }))
+        .sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || Number(a.number) - Number(b.number))
+    : null;
+  const info = iR.status === 'fulfilled' ? iR.value : null;
+  const missing = [matches ? null : 'maçlar', teams ? null : 'takımlar'].filter(Boolean);
   const data = {
     season,
     code: c,
-    name: info?.name || null,
-    start: info?.start || null,
-    end: info?.end || null,
+    name: info?.name || cached?.name || null,
+    start: info?.start || cached?.start || null,
+    end: info?.end || cached?.end || null,
+    hasMatches: info ? !!info.hasMatches : cached?.hasMatches ?? null,
     fetchedAt: new Date().toISOString(),
-    matches: (matches || []).map(normalizeMatch).sort((a, b) => (a.time || '').localeCompare(b.time || '')),
-    teams: (teams || [])
-      .map((t) => ({ number: String(t.teamNumber), rank: t.stats?.rank ?? null, wins: t.stats?.wins, losses: t.stats?.losses, ties: t.stats?.ties }))
-      .sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || Number(a.number) - Number(b.number)),
+    // Gelmeyen kısım için son kayıtlı hali kullan
+    matches: matches ?? cached?.matches ?? [],
+    teams: teams ?? cached?.teams ?? [],
+    partial: missing.length ? `${missing.join(' ve ')} FTCScout'tan alınamadı (${firstErr?.message || 'yavaş'})${cached ? ' – son kayıtlı hali gösteriliyor' : ''}` : null,
   };
   try {
-    localStorage.setItem(CACHE_KEY(season, c), JSON.stringify(data));
+    localStorage.setItem(CACHE_KEY(season, c), JSON.stringify({ ...data, partial: null }));
   } catch { /* depolama dolu */ }
   return data;
 }

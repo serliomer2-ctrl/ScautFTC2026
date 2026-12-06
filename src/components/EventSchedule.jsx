@@ -27,14 +27,23 @@ export default function EventSchedule({ stats, myTeam }) {
   const [err, setErr] = useState('');
   const [onlyMine, setOnlyMine] = useState(false);
 
+  const inFlight = React.useRef(false);
   async function load(c = code, silent = false) {
     if (!c.trim()) return setErr('Etkinlik kodu girin');
-    if (!silent) setBusy(true);
+    if (silent && inFlight.current) return; // önceki yenileme sürüyor
+    inFlight.current = true;
+    if (!silent) {
+      setBusy(true);
+      // Beklerken varsa kayıtlı programı hemen göster
+      const cached = cachedEvent(season, c);
+      if (cached && cached.code !== event?.code) setEvent(cached);
+    }
     setErr('');
     try {
       const ev = await loadEvent(season, c);
       setEvent(ev);
       setCode(ev.code);
+      if (ev.partial && !silent) setErr(ev.partial);
       if (!silent) setFound([]);
       localStorage.setItem(PREF, JSON.stringify({ season, code: ev.code }));
     } catch (e) {
@@ -45,6 +54,7 @@ export default function EventSchedule({ stats, myTeam }) {
         setErr(`${e.message} – kayıtlı program gösteriliyor (${cached.fetchedAt.slice(0, 16).replace('T', ' ')})`);
       } else setErr(e.message);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
@@ -110,6 +120,7 @@ export default function EventSchedule({ stats, myTeam }) {
           ))}
         </div>
       )}
+      {busy && <p className="rounded-xl bg-raised p-3 text-sm text-muted">⏳ FTCScout'tan alınıyor… Yarışma günlerinde FTCScout yoğun olduğundan bu 1 dakikaya kadar sürebilir.</p>}
       {err && <p className="rounded-xl bg-bad/15 p-3 text-sm text-bad">{err}</p>}
 
       {event && (
