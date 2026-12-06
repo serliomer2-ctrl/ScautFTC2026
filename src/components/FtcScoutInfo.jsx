@@ -306,7 +306,7 @@ const ROBOT_LABELS = {
 const prettyKey = (k) => ROBOT_LABELS[k] || k.replace(/([A-Z])/g, ' $1').replace(/^dc/, 'TeleOp').replace(/^auto/, 'Oto').trim();
 
 /** Takımın etkinlikteki resmi maçları: canlı modda (🔔) ~2 dakikada bir kendiliğinden güncellenir. */
-export function OfficialMatches({ num }) {
+export function OfficialMatches({ num, streamRecs = [] }) {
   const { ev } = useFtcEvent();
   const n = String(num);
   const rows = useMemo(() => {
@@ -319,10 +319,13 @@ export function OfficialMatches({ num }) {
         const op = m[color === 'red' ? 'blue' : 'red'];
         const idx = me.teams.indexOf(n);
         const res = !m.played || me.score == null ? null : me.score > op.score ? 'G' : me.score < op.score ? 'M' : 'B';
-        return { m, color, me, op, res, partner: me.teams.filter((t) => t !== n), robot: me.robots?.[idx] || null };
+        // FTCScout'a henüz gelmediyse canlı yayından okunan sonuç
+        const st = res ? null : streamRecs.find((r) => r.stream && String(r.stream.label).toUpperCase() === String(m.label).toUpperCase())?.stream;
+        const sv = st ? { me: color === 'red' ? st.red : st.blue, op: color === 'red' ? st.blue : st.red } : null;
+        return { m, color, me, op, res, st: sv, partner: me.teams.filter((t) => t !== n), robot: me.robots?.[idx] || null };
       })
       .filter(Boolean);
-  }, [ev, n]);
+  }, [ev, n, streamRecs]);
   if (!ev || !rows.length) return null;
   const played = rows.filter((r) => r.res);
   const tally = (c) => played.filter((r) => r.res === c).length;
@@ -337,13 +340,17 @@ export function OfficialMatches({ num }) {
         </p>
       )}
       <ul className="mt-2 grid gap-1.5">
-        {rows.map(({ m, color, me, op, res, partner, robot }) => (
+        {rows.map(({ m, color, me, op, res, st, partner, robot }) => (
           <li key={m.key} className={`rounded-lg border-l-4 bg-raised p-2 text-sm ${color === 'red' ? 'border-red-500' : 'border-blue-500'}`}>
             <div className="flex flex-wrap items-baseline gap-x-2">
               <b>{m.label}</b>
               {res ? (
                 <span className={res === 'G' ? 'font-bold text-ok' : res === 'M' ? 'font-bold text-bad' : 'font-bold'}>
                   {res === 'G' ? 'Kazandı' : res === 'M' ? 'Kaybetti' : 'Berabere'} {me.score}–{op.score}
+                </span>
+              ) : st ? (
+                <span className={st.me > st.op ? 'font-bold text-ok' : st.me < st.op ? 'font-bold text-bad' : 'font-bold'}>
+                  📺 yayından: {st.me > st.op ? 'Kazandı' : st.me < st.op ? 'Kaybetti' : 'Berabere'} {st.me}–{st.op}
                 </span>
               ) : (
                 <span className="text-muted">oynanmadı{m.time ? ` · ${new Date(m.time).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}` : ''}</span>

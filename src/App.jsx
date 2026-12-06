@@ -45,6 +45,7 @@ import { teamStats } from './lib/analytics.js';
 import { isPractice } from './lib/matchKind.js';
 import { FtcTeamHistory, OfficialMatches, ScoutVsReal } from './components/FtcScoutInfo.jsx';
 import { StreamScout } from './components/StreamScout.jsx';
+import { ACCENTS, DEFAULT_UI, TEXT_SIZES, applyUi } from './lib/uiPrefs.js';
 import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
 import { LiveWatcher } from './components/LiveWatch.jsx';
 import { encodeRecord, roomRecords } from './lib/rooms.js';
@@ -177,6 +178,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = prefs.theme;
+    applyUi(prefs.ui);
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.content = THEMES.find((t) => t.id === prefs.theme)?.meta || '#0f1115';
     savePrefs(prefs);
@@ -307,7 +309,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   // Faz 6: mentör görevleri (oda kayıtlarında kind: 'task')
   const tasks = useMemo(() => allRecords.filter((r) => r.kind === 'task'), [allRecords]);
   const pitRecords = useMemo(() => allRecords.filter((r) => r.kind === 'pit'), [allRecords]);
-  const aiRecords = useMemo(() => allRecords.filter((r) => r.kind === 'ai'), [allRecords]);
+  const streamRecs = useMemo(() => allRecords.filter((r) => r.kind === 'stream' && !r.deleted), [allRecords]);
   const pitByTeam = useMemo(() => Object.fromEntries(pitRecords.map((r) => [String(r.team?.number), r])), [pitRecords]);
   const [confirming, setConfirming] = useState(false);
   const history = useRef([]); // Geri Al (Undo) yığını
@@ -321,10 +323,19 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
     return d && d.roomId === session.roomId ? d : { ...emptyRecord(), roomId: session.roomId, scouter: session.scouter };
   });
   const [errors, setErrors] = useState({});
-  const [tab, setTab] = useState('match');
+  const [tab, setTab] = useState(() => {
+    const st = prefs.ui?.startTab;
+    const leaf = MAIN.find((m) => m.subs.some(([id]) => id === st));
+    return leaf && (!leaf.master || prefs.role === 'master') ? st : 'match';
+  });
   const lastSub = useRef({});
   const role = prefs.role === 'master' ? 'master' : 'scouter';
-  const visibleMain = MAIN.filter((m) => role === 'master' || !m.master);
+  const hiddenTabs = prefs.ui?.hiddenTabs || [];
+  const visibleMain = MAIN.filter((m) => (role === 'master' || !m.master) && (m.id === 'scout' || !hiddenTabs.includes(m.id) || mainOf(tab).id === m.id));
+  const visibleSubs = (m) => {
+    const subs = m.subs.filter(([id]) => !hiddenTabs.includes(id) || id === tab);
+    return subs.length ? subs : m.subs.slice(0, 1);
+  };
   // Maç ekranı durumu (faz, saat). Uygulama yeniden açıldığında doğrudan maça atlamaz, "devam et" sorar.
   const [mm, setMmState] = useState(() => {
     const m = loadMatchMode();
@@ -898,9 +909,9 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
       )}
 
       <main className="mt-4">
-        {mainOf(tab).subs.length > 1 && (
-          <div className="mb-4 grid gap-1 rounded-2xl bg-surface p-1" style={{ gridTemplateColumns: `repeat(${mainOf(tab).subs.length > 6 ? Math.ceil(mainOf(tab).subs.length / 2) : mainOf(tab).subs.length}, minmax(0,1fr))` }}>
-            {mainOf(tab).subs.map(([id, label]) => (
+        {visibleSubs(mainOf(tab)).length > 1 && (
+          <div className="mb-4 grid gap-1 rounded-2xl bg-surface p-1" style={{ gridTemplateColumns: `repeat(${visibleSubs(mainOf(tab)).length > 6 ? Math.ceil(visibleSubs(mainOf(tab)).length / 2) : visibleSubs(mainOf(tab)).length}, minmax(0,1fr))` }}>
+            {visibleSubs(mainOf(tab)).map(([id, label]) => (
               <button
                 key={id}
                 onClick={() => {
@@ -1059,7 +1070,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
         {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && (
           <TeamProfileCard t={stats.find((t) => t.num === selectedTeam)} pit={pitByTeam[selectedTeam]} onToggleAlert={togglePitAlert} scoring={prefs.scoring} />
         )}
-        {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && <><FtcTeamHistory num={selectedTeam} /><OfficialMatches num={selectedTeam} /></>}
+        {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && <><FtcTeamHistory num={selectedTeam} /><OfficialMatches num={selectedTeam} streamRecs={streamRecs} /></>}
         {tab === 'teams' && !selectedTeam && (
           <div className="mb-3 grid grid-cols-4 gap-1 rounded-2xl bg-surface p-1">
             {[
@@ -1095,11 +1106,10 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
 
         {tab === 'stream' && (
           <StreamScout
-            aiRecords={aiRecords}
-            records={records}
+            streamRecs={streamRecs}
             flash={flash}
             onPush={async (r) => {
-              await pushRecord({ ...r, roomId: session.roomId }, { silent: r.kind === 'ai' });
+              await pushRecord({ ...r, roomId: session.roomId }, { silent: true });
               runSync();
             }}
           />
@@ -1177,7 +1187,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
               onClick={() => {
                 const cur = mainOf(tab).id;
                 if (t.id === 'teams' && cur === 'teams') setSelectedTeam(null);
-                setTab(cur === t.id ? tab : lastSub.current[t.id] || t.subs[0][0]);
+                setTab(cur === t.id ? tab : (lastSub.current[t.id] && !hiddenTabs.includes(lastSub.current[t.id]) ? lastSub.current[t.id] : visibleSubs(t)[0][0]));
                 window.scrollTo({ top: 0 });
               }}
               className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl text-xs font-bold ${mainOf(tab).id === t.id ? 'bg-accent text-accent-fg' : 'text-muted'}`}
@@ -1188,12 +1198,121 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
                   <span className="absolute -right-3 -top-1 min-w-[18px] rounded-full bg-bad px-1 text-[10px] font-black leading-[18px] text-white">{myOpenTasks}</span>
                 )}
               </span>
-              {t.label}
+              {prefs.ui?.navLabels !== false && t.label}
             </button>
           ))}
         </nav>
       </div>
     </div>
+  );
+}
+
+/* ============================ GÖRÜNÜM (kişiselleştirme) ============================ */
+function AppearanceSettings({ prefs, setPrefs }) {
+  const ui = { ...DEFAULT_UI, ...prefs.ui };
+  const set = (k, v) => setPrefs((p) => ({ ...p, ui: { ...DEFAULT_UI, ...p.ui, [k]: v } }));
+  const chip = (on) => `btn min-h-[44px] border-2 px-1 text-xs ${on ? 'border-accent bg-accent text-accent-fg' : 'border-line bg-raised'}`;
+  const toggleHidden = (id) => set('hiddenTabs', ui.hiddenTabs.includes(id) ? ui.hiddenTabs.filter((x) => x !== id) : [...ui.hiddenTabs, id]);
+  const isMaster = prefs.role === 'master';
+  const groups = MAIN.filter((m) => isMaster || !m.master);
+  return (
+    <details className="rounded-2xl border border-line bg-raised/40 p-3" open>
+      <summary className="cursor-pointer select-none font-bold">🎨 Görünüm (bu cihaz)</summary>
+      <div className="mt-3 grid gap-4">
+        <div className="grid gap-2">
+          <span className="label mb-0">Vurgu rengi (düğmeler, seçili sekmeler)</span>
+          <div className="flex flex-wrap gap-2">
+            {ACCENTS.map((a) => (
+              <button
+                key={a.id}
+                onClick={() => set('accent', a.id)}
+                aria-label={a.name}
+                title={a.name}
+                className={`grid h-11 w-11 place-items-center rounded-full border-2 text-[10px] font-bold ${ui.accent === a.id ? 'border-fg ring-2 ring-fg' : 'border-line'}`}
+                style={a.rgb ? { background: `rgb(${a.rgb})` } : undefined}
+              >
+                {a.rgb ? (ui.accent === a.id ? '✓' : '') : 'Tema'}
+              </button>
+            ))}
+            <label className={`relative grid h-11 w-11 cursor-pointer place-items-center overflow-hidden rounded-full border-2 ${ui.accent === 'custom' ? 'border-fg ring-2 ring-fg' : 'border-line'}`} style={{ background: ui.customAccent }} title="Özel renk">
+              <span className="text-xs font-black text-white mix-blend-difference">+</span>
+              <input
+                type="color"
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                value={ui.customAccent}
+                onChange={(e) => setPrefs((p) => ({ ...p, ui: { ...DEFAULT_UI, ...p.ui, accent: 'custom', customAccent: e.target.value } }))}
+                aria-label="Özel renk seç"
+              />
+            </label>
+          </div>
+        </div>
+        <div className="grid gap-2">
+          <span className="label mb-0">Yazı boyutu</span>
+          <div className="grid grid-cols-4 gap-2">
+            {TEXT_SIZES.map(([k, l]) => (
+              <button key={k} className={chip(ui.textSize === k)} onClick={() => set('textSize', k)}>{l}</button>
+            ))}
+          </div>
+        </div>
+        <div className="grid gap-3">
+          <div className="grid gap-2">
+            <span className="label mb-0">Köşeler</span>
+            <div className="grid grid-cols-3 gap-1">
+              {[['sharp', 'Keskin'], ['normal', 'Normal'], ['round', 'Yuvarlak']].map(([k, l]) => (
+                <button key={k} className={chip(ui.radius === k)} onClick={() => set('radius', k)}>{l}</button>
+              ))}
+            </div>
+          </div>
+          <div className="grid gap-2">
+            <span className="label mb-0">Yoğunluk</span>
+            <div className="grid grid-cols-2 gap-1">
+              {[['comfy', 'Ferah'], ['compact', 'Sıkı']].map(([k, l]) => (
+                <button key={k} className={chip(ui.density === k)} onClick={() => set('density', k)}>{l}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <label className="flex items-center justify-between gap-3">
+          <span className="font-semibold">Animasyonları azalt</span>
+          <input type="checkbox" className="h-6 w-6" checked={ui.motion === 'reduce'} onChange={(e) => set('motion', e.target.checked ? 'reduce' : 'full')} />
+        </label>
+        <label className="flex items-center justify-between gap-3">
+          <span className="font-semibold">Alt menüde yazılar</span>
+          <input type="checkbox" className="h-6 w-6" checked={ui.navLabels} onChange={(e) => set('navLabels', e.target.checked)} />
+        </label>
+        <div className="grid gap-2">
+          <span className="label mb-0">Gösterilen sekmeler (kullanmadıklarınızı gizleyin)</span>
+          {groups.map((m) => (
+            <div key={m.id} className="grid gap-1">
+              <div className="flex items-center gap-2 text-sm font-bold">
+                {m.icon} {m.label}
+                {m.id !== 'scout' && (
+                  <label className="ml-auto flex items-center gap-1 text-xs font-normal text-muted">
+                    <input type="checkbox" className="h-5 w-5" checked={!ui.hiddenTabs.includes(m.id)} onChange={() => toggleHidden(m.id)} /> menüde
+                  </label>
+                )}
+              </div>
+              {m.subs.length > 1 && (
+                <div className="flex flex-wrap gap-1">
+                  {m.subs.map(([id, label]) => (
+                    <button key={id} className={`min-h-[36px] rounded-lg border px-2 text-xs ${ui.hiddenTabs.includes(id) ? 'border-line text-muted line-through' : 'border-accent'}`} onClick={() => toggleHidden(id)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        <label className="grid gap-1">
+          <span className="label mb-0">Uygulama açılınca</span>
+          <select className="input" value={ui.startTab} onChange={(e) => set('startTab', e.target.value)}>
+            {groups.flatMap((m) => m.subs.map(([id, label]) => <option key={id} value={id}>{m.subs.length > 1 ? `${m.label} › ${label}` : label}</option>))}
+          </select>
+        </label>
+        <button className="btn-ghost min-h-[44px] text-sm" onClick={() => setPrefs((p) => ({ ...p, ui: { ...DEFAULT_UI } }))}>↺ Görünümü varsayılana döndür</button>
+      </div>
+    </details>
   );
 }
 
@@ -1222,6 +1341,7 @@ function PrefsPanel({ prefs, setPrefs, onClose, auth, account, onSignOut, onOver
           ))}
         </div>
       </div>
+      <AppearanceSettings prefs={prefs} setPrefs={setPrefs} />
       {auth && (
         <div className="flex items-center gap-3 rounded-2xl bg-raised p-3">
           <div className="min-w-0 flex-1">
