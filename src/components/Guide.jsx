@@ -47,6 +47,7 @@ const SECTIONS = [
       ['Robotu seçmek', '📝 Scout → ⚡ Maç → maç numarası (14 veya Q14). Program yüklüyse 4 robot kart olarak gelir; izleyeceğinize dokunun. Yoksa takım numarasını yazıp Kırmızı/Mavi seçin. ▶ Maçı Başlat.'],
       ['Turnuva programı', 'Strateji → Simül. → Turnuva Programı: sezon + etkinlik kodu. İnternet varken bir kez yükleyin; cihazda saklanır.'],
       ['Yarım kalan maç', 'Telefon/uygulama kapanırsa veri kaybolmaz; açınca “Devam / Sil” sorulur.'],
+      ['Pratik maçları', 'Maç numarasının altındaki “🧪 Pratik (P)” seçilirse 3 yazınca P3 olur (PR3, Pratik 3, Antrenman 3 de tanınır). Pratik kayıtları listede “🧪 Pratik” diye görünür ve istatistiklere varsayılan olarak katılmaz; Strateji/Takımlar ekranının üstündeki “Pratikleri kat” ile katılabilir. Yalnızca pratik verisi olan takımlar yine listede görünür. FTCScout pratik maçlarını yayımlamaz.'],
     ],
   },
   {

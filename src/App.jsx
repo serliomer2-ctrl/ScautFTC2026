@@ -42,6 +42,7 @@ import { exportPitCSV } from './lib/exportExtra.js';
 import { DEFAULT_SCORING, PROXY_URL, SHOW_SYNC_SETTINGS, SYNC_INTERVAL_MS } from './config.js';
 import { emptyRecord, migrate, validate } from './schema.js';
 import { teamStats } from './lib/analytics.js';
+import { isPractice } from './lib/matchKind.js';
 import { encodeRecord, roomRecords } from './lib/rooms.js';
 import { enqueue, loadLastSync, loadQueue, loadSession, loadToken, saveSession, subscribe, syncNow } from './lib/store.js';
 import {
@@ -349,7 +350,8 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   const isEditing = records.some((r) => r.id === rec.id);
   // Faz 5: aynı maç+takımın çoklu gözlemleri analizde tek (ortalama) kayıt olarak sayılır
   const consensus = useMemo(() => resolvedForStats(records, prefs.scoring), [records, prefs.scoring]);
-  const stats = useMemo(() => teamStats(consensus.records, prefs.scoring), [consensus, prefs.scoring]);
+  const stats = useMemo(() => teamStats(consensus.records, prefs.scoring, { includePractice: !!prefs.includePractice }), [consensus, prefs.scoring, prefs.includePractice]);
+  const practiceCount = useMemo(() => records.filter((r) => isPractice(r.match?.matchNumber)).length, [records]);
   const [teamsView, setTeamsView] = useState('list');
 
   const flash = useCallback((text, type = 'ok') => {
@@ -1036,6 +1038,18 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
           </div>
         )}
 
+        {practiceCount > 0 && ['teams', 'brief', 'picklist', 'alliance', 'predict', 'report'].includes(tab) && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-surface p-2 text-sm">
+            <span className="flex-1">🧪 <b>{practiceCount}</b> pratik maç kaydı · istatistiklere {prefs.includePractice ? 'katılıyor' : 'katılmıyor'}</span>
+            <button
+              className="btn-ghost min-h-[40px] px-3 text-sm"
+              aria-pressed={!!prefs.includePractice}
+              onClick={() => setPrefs((p) => ({ ...p, includePractice: !p.includePractice }))}
+            >
+              {prefs.includePractice ? 'Pratikleri çıkar' : 'Pratikleri kat'}
+            </button>
+          </div>
+        )}
         {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && (
           <TeamProfileCard t={stats.find((t) => t.num === selectedTeam)} pit={pitByTeam[selectedTeam]} onToggleAlert={togglePitAlert} scoring={prefs.scoring} />
         )}

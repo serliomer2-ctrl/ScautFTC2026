@@ -1,6 +1,7 @@
 import React from 'react';
 import { ABILITIES, OPTIONS } from '../schema.js';
 import { Counter, Field, Section, Segmented, Slider, Stars, YesNoRow } from './ui.jsx';
+import { isPractice, switchKind } from '../lib/matchKind.js';
 
 const allianceTone = (v) =>
   v === 'red'
@@ -29,10 +30,18 @@ export default function ScoutForm({ rec, update, errors }) {
           <Field label="Maç Numarası *" error={errors.matchNumber}>
             <input
               className="input text-xl font-bold"
-              placeholder="örn. Q12"
+              placeholder="örn. Q12 · pratik: P3"
               value={m.matchNumber}
               onChange={(ev) => update('match', 'matchNumber', ev.target.value.toUpperCase().slice(0, 10))}
             />
+            <button
+              type="button"
+              aria-pressed={isPractice(m.matchNumber)}
+              className={`mt-1 min-h-[36px] w-full rounded-xl px-2 text-xs font-bold ${isPractice(m.matchNumber) ? 'bg-accent text-accent-fg' : 'bg-raised text-muted'}`}
+              onClick={() => update('match', 'matchNumber', switchKind(m.matchNumber, !isPractice(m.matchNumber)))}
+            >
+              🧪 {isPractice(m.matchNumber) ? 'Pratik maçı ✓' : 'Pratik maçı mı?'}
+            </button>
           </Field>
         </div>
         <Field label="Takım Adı">

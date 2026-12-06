@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ABILITIES, labelOf } from '../schema.js';
+import { isPractice } from '../lib/matchKind.js';
 
 const yn = (v) => (v === true ? '✅' : v === false ? '❌' : '—');
 
@@ -59,7 +60,7 @@ export function RecordList({ records, onEdit, onDelete, onUndo, canUndo, filter,
                   {r.consensus?.status === 'merged' && <span className="ml-1 rounded-full bg-accent/20 px-2 py-0.5 text-xs font-bold text-accent align-middle">🔗 birleştirildi</span>}
                 </div>
                 <div className="text-sm text-muted">
-                  Maç {r.match.matchNumber}{r.scouter ? ` · ${r.scouter}` : ''} · Tip {r.auto.tipCount}+{r.teleop.tipCount} · %{r.teleop.accuracy} isabet
+                  Maç {r.match.matchNumber}{isPractice(r.match.matchNumber) ? ' 🧪 Pratik' : ''}{r.scouter ? ` · ${r.scouter}` : ''} · Tip {r.auto.tipCount}+{r.teleop.tipCount} · %{r.teleop.accuracy} isabet
                   {r.teleop.driverRating ? ` · ${'★'.repeat(r.teleop.driverRating)}` : ''}
                 </div>
               </div>

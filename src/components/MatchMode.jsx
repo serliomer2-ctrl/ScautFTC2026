@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { cachedEvent } from '../lib/ftcscout.js';
+import { formatMatchInput, isPractice, switchKind } from '../lib/matchKind.js';
 import { QUICK_TAGS } from './MatchExtras.jsx';
 
 /**
@@ -72,7 +73,8 @@ export function PreMatch({ rec, update, teamNames, onStart, resume }) {
     }
   }, []);
   const [num, setNum] = useState(rec.match.matchNumber || '');
-  const label = /^\d+$/.test(num) ? `Q${num}` : num.toUpperCase();
+  const [practice, setPractice] = useState(() => isPractice(rec.match.matchNumber));
+  const label = formatMatchInput(num, practice);
   const scheduled = ev?.matches.find((m) => m.label.toUpperCase() === label);
 
   function pick(team, alliance) {
@@ -92,15 +94,37 @@ export function PreMatch({ rec, update, teamNames, onStart, resume }) {
           <input
             className="input text-center text-3xl font-extrabold"
             inputMode="text"
-            placeholder="örn. 14 veya Q14"
+            placeholder={practice ? 'örn. 3 → P3' : 'örn. 14 veya Q14'}
             value={num}
             onChange={(e) => {
               const v = e.target.value.toUpperCase().slice(0, 10);
               setNum(v);
-              update('match', 'matchNumber', /^\d+$/.test(v) ? `Q${v}` : v);
+              update('match', 'matchNumber', formatMatchInput(v, practice));
+              if (isPractice(v) !== practice && /[A-Z]/.test(v)) setPractice(isPractice(v));
             }}
           />
         </label>
+        <div className="grid grid-cols-2 gap-1 rounded-2xl bg-raised p-1" role="group" aria-label="Maç türü">
+          {[[false, '🏁 Eleme (Q)'], [true, '🧪 Pratik (P)']].map(([v, l]) => (
+            <button
+              key={l}
+              type="button"
+              aria-pressed={practice === v}
+              className={`min-h-[44px] rounded-xl text-sm font-bold ${practice === v ? 'bg-accent text-accent-fg' : 'text-muted'}`}
+              onClick={() => {
+                setPractice(v);
+                if (num) {
+                  const n = switchKind(num, v);
+                  setNum(n);
+                  update('match', 'matchNumber', n);
+                }
+              }}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+        {practice && <p className="text-xs text-muted">Pratik maçlar kayıtlarda “🧪 Pratik” olarak görünür; istatistiklere varsayılan olarak katılmaz (Strateji ekranından açılabilir).</p>}
 
         {scheduled ? (
           <>

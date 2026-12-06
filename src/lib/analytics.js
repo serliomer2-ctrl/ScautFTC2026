@@ -9,6 +9,7 @@
  * Az veri olan takımlarda σ için temkinli bir varsayım kullanılır (aşırı emin tahmin olmasın).
  */
 import { ABILITIES, labelOf } from '../schema.js';
+import { matchKind } from './matchKind.js';
 
 export const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
 export const std = (a) => {
@@ -17,11 +18,11 @@ export const std = (a) => {
   return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1));
 };
 
-/** "Q2" < "Q10" < "E1" gibi doğal sıralama */
+/** "P1" < "Q2" < "Q10" < "SF1-1" gibi doğal sıralama (pratik, eleme, playoff) */
+const STAGE = { practice: 0, qual: 1, playoff: 2, unknown: 2 };
 const matchOrder = (m) => {
   const s = String(m).toUpperCase();
-  const stage = s.startsWith('P') ? 0 : s.startsWith('Q') || /^\d/.test(s) ? 1 : 2; // pratik, eleme, playoff
-  return stage * 1e6 + (parseInt(s.replace(/\D/g, ''), 10) || 0);
+  return STAGE[matchKind(s)] * 1e6 + (parseInt(s.replace(/\D/g, ''), 10) || 0);
 };
 
 export function matchPoints(r, S) {
@@ -33,7 +34,12 @@ export function matchPoints(r, S) {
 
 const share = (rs, pred) => (rs.length ? rs.filter(pred).length / rs.length : 0);
 
-export function teamStats(records, S) {
+/**
+ * opts.includePractice: false ise pratik maçlar ortalamalara katılmaz
+ * (takımın yalnızca pratik kaydı varsa yine de onlar kullanılır ve practiceOnly işaretlenir).
+ */
+export function teamStats(records, S, opts = {}) {
+  const includePractice = opts.includePractice ?? true;
   const groups = new Map();
   for (const r of records) {
     const k = String(r.match.teamNumber);
@@ -41,7 +47,9 @@ export function teamStats(records, S) {
     groups.get(k).push(r);
   }
   const out = [];
-  for (const [num, rs0] of groups) {
+  for (const [num, all] of groups) {
+    const real = all.filter((r) => matchKind(r.match.matchNumber) !== 'practice');
+    const rs0 = includePractice || !real.length ? all : real;
     const rs = [...rs0].sort((a, b) => matchOrder(a.match.matchNumber) - matchOrder(b.match.matchNumber));
     const pts = rs.map((r) => matchPoints(r, S));
     const totals = pts.map((p) => p.total);
@@ -53,6 +61,8 @@ export function teamStats(records, S) {
       num,
       name: rs.find((r) => r.match.teamName)?.match.teamName || '',
       n: rs.length,
+      practiceN: all.length - real.length,
+      practiceOnly: !real.length,
       records: rs,
       perMatch: rs.map((r, i) => ({ match: r.match.matchNumber, ...pts[i], autoTip: r.auto.hasAuto ? r.auto.tipCount : 0, teleTip: r.teleop.tipCount, accuracy: r.teleop.accuracy })),
       points: m,
