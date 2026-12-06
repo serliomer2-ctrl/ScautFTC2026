@@ -106,7 +106,7 @@ const SECTIONS = [
       ['Görünümler', '☰ Liste (tahmini puan sırası, arama) · ▦ Galeri (pit fotoğrafı, ceza rozetleri) · 🔥 Isı haritası.'],
       ['Takım profili', 'Fotoğraf, maç sayısı, ortalama puan ve Net Katkı; otonom/teleop/endgame dağılımı; uyarı rozetleri; telemetri (aktiflik %, ölü süre); maç maç grafik ve notlar.'],
       ['📡 Sezon geçmişi', 'Bir takımın profilini açınca altta FTCScout kartı çıkar: takımın adı/şehri, sezondaki dünya OPR sıralaması (toplam, otonom, TeleOp, Endgame) ve katıldığı diğer turnuvalardaki sıra, G-M-B ve OPR. Turnuva başlamadan rakipleri tanımak için kullanın; 6 saatte bir kendiliğinden yenilenir.'],
-      ['📡 Gerçek', 'Takımlar → 📡 Gerçek: bizim scouting puanlarımız ile FTCScout resmi OPR’ı yan yana. Sıralama uyumu yüzdesi, olduğundan iyi (▲ fazla) ya da zayıf (▼ az) gördüğümüz takımlar ve her gözlemcinin ortalama sapması (Gözlemci eğilimi).'],
+      ['📡 Gerçek', 'Takımlar → 📡 Gerçek: bizim scouting puanlarımız ile FTCScout resmi OPR’ı yan yana. Sıralama uyumu yüzdesi, olduğundan iyi (▲ fazla) ya da zayıf (▼ az) gördüğümüz takımlar ve her gözlemcinin ortalama sapması (Gözlemci eğilimi). Altta 🔎 Maç kaydı doğrulama: programla eşleşen kayıtlarda takım o maçta yoksa (❌), ittifak rengi yanlışsa (🎨) ya da iki robotun kayıt toplamı resmi skordan çok farklıysa (⚖️) uyarır.'],
     ],
   },
   {
@@ -117,6 +117,9 @@ const SECTIONS = [
       ['📡 FTCScout ile ittifak seçimi', 'Picklist ve İttifak ekranının üstündeki “FTCScout verisi” kutusundan etkinlik seçin (Turnuva Programı’nda seçtiğiniz etkinlik otomatik gelir). Her takımın yanında resmi sıra, galibiyet-mağlubiyet-beraberlik ve OPR (maç başına tahmini puan katkısı; oto/TeleOp ayrı) görünür. Etkinlikteki scout edilmemiş takımlar da listeye girer. Picklist’te “📡 OPR” / “📡 Sıralama” ile sıralayabilir, İttifak’ta OPR’ı partner önerisine %30 ağırlıkla katabilirsiniz.'],
       ['🤝 İttifak', 'Karşılaştırma, kafa kafaya, partner önerisi ve 🧬 Sinerji/What-If (3 robotluk eleme ittifakı).'],
       ['🎲 Simül. & 📄 Rapor', '2’ye 2 maç tahmini, FTCScout programı (etkinlik kodunu girin ya da “Türkiye”, “İstanbul”, “Hisar” gibi arayın; program yayınlanmadıysa kayıtlı takımlar görünür, sayfa açıkken 2 dk’da bir kendiliğinden yenilenir), 🧮 Puan Modeli (kural kitabına göre ayarlayın). Rapor: 🖨 Yazdır/PDF ve 🎤 Jüri Sunum Modu.'],
+      ['🎯 Seçim', 'İttifak seçimi simülatörü: kaptanlar FTCScout sıralamasından, her kaptan kalan en değerli takımı seçer (değer: 📡 OPR, 📝 scouting ya da karma). Seçim sırasında gerçekte kim seçildiyse dokunun; tahminler, bizim nerede olacağımız ve sıramız gelince önerilen takım anında güncellenir. ↶ Geri al / Sıfırla. İttifak sayısı ve ittifak başına takım ayarlanabilir; girişler cihazda saklanır.'],
+      ['🎬 Hareketli simülatör', 'Simül. sekmesinin başında: programdan maç seçin (bizim sıradaki maç ★ otomatik gelir) ya da 4 takımı yazın, ▶ ile maçı saha üzerinde izleyin (1×–16× hız). Robotların beklenen puanı FTCScout OPR’ından, yoksa scouting’den gelir; her oynatma farklıdır. 🎲 1000 kez simüle et kazanma ihtimalini verir.'],
+      ['📈 Final sıralama tahmini', 'Simül. sekmesinin sonunda: kalan eleme maçları 2000 kez oynatılır (RP: galibiyet 3, beraberlik 1 + bonus RP; eşitlikte ortalama puan). Her takımın tahmini final sırası, aralığı ve kaptan olma (ilk N) ihtimali; bizim takım ayrıca vurgulanır.'],
     ],
   },
   {

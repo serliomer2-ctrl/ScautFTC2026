@@ -154,6 +154,10 @@ export async function loadEvent(season, code) {
           oprAuto: num(t.stats?.opr?.autoPoints),
           oprDc: num(t.stats?.opr?.dcPoints),
           avg: num(t.stats?.avg?.totalPointsNp),
+          tb1: t.stats?.tb1 ?? null,
+          tb2: t.stats?.tb2 ?? null,
+          // Sezona özgü bonus RP oranları (maç başına ortalama, ör. swarmRp) – sıralama simülasyonu için
+          bonus: Object.fromEntries(Object.entries(t.stats?.avg || {}).filter(([k, v]) => /Rp$/.test(k) && typeof v === 'number')),
         }))
         .sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || Number(a.number) - Number(b.number))
     : null;
@@ -175,6 +179,10 @@ export async function loadEvent(season, code) {
   try {
     localStorage.setItem(CACHE_KEY(season, c), JSON.stringify({ ...data, partial: null }));
   } catch { /* depolama dolu */ }
+  // Aynı sayfadaki diğer FTCScout bileşenleri de güncellensin
+  try {
+    window.dispatchEvent(new CustomEvent('bb-ftc-event', { detail: data }));
+  } catch { /* ortam desteklemiyor */ }
   return data;
 }
 

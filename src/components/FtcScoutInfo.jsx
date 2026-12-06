@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { cachedEvent, cachedTeamSeason, LAST_EVENT_KEY, lastEventPref, loadEvent, loadTeamSeason } from '../lib/ftcscout.js';
 import { matchPoints } from '../lib/analytics.js';
+import { scaleFactor } from '../lib/sim.js';
 
 /**
  * İttifak seçiminde FTCScout'un resmi etkinlik istatistikleri (sıra, G-M-B, OPR).
@@ -30,6 +31,11 @@ export function useFtcEvent() {
       setBusy(false);
     }
   }
+  useEffect(() => {
+    const on = (e) => e.detail && setEv(e.detail);
+    window.addEventListener('bb-ftc-event', on);
+    return () => window.removeEventListener('bb-ftc-event', on);
+  }, []);
   const teams = useMemo(() => Object.fromEntries((ev?.teams || []).map((t) => [t.number, t])), [ev]);
   const hasOpr = (ev?.teams || []).some((t) => t.opr != null);
   return { ev, teams, hasOpr, busy, err, load, refresh: () => ev && load(ev.season, ev.code) };
@@ -200,9 +206,7 @@ export function ScoutVsReal({ stats, scoring, onOpen }) {
     const rows = stats.filter((t) => ftc.teams[t.num]?.opr != null).map((t) => ({ t, f: ftc.teams[t.num] }));
     if (rows.length < 2) return { rows, n: rows.length };
     // Bizim puan modelimiz resmi puanla aynı ölçekte değil → toplamları eşitleyecek ölçek
-    const sumOpr = rows.reduce((s, r) => s + Math.max(0, r.f.opr), 0);
-    const sumOur = rows.reduce((s, r) => s + r.t.points, 0) || 1;
-    const scale = sumOpr / sumOur;
+    const scale = scaleFactor(stats, ftc.teams);
     const byOur = [...rows].sort((a, b) => b.t.points - a.t.points);
     const byReal = [...rows].sort((a, b) => b.f.opr - a.f.opr);
     const thr = Math.max(2, Math.ceil(rows.length * 0.25));
@@ -249,7 +253,7 @@ export function ScoutVsReal({ stats, scoring, onOpen }) {
               {res.rho != null && <span className="text-muted"> ({res.rho >= 0.7 ? 'iyi' : res.rho >= 0.4 ? 'orta' : 'zayıf'})</span>}
             </p>
             <p className="text-xs text-muted">
-              Bizim puan modelimiz resmi puanla aynı ölçekte olmadığından puanlar ×{f1(res.scale)} ile ölçeklendi (“tahmin”). Bizim sıramız ile resmi OPR sırası
+              Bizim puan modelimiz resmi puanla aynı ölçekte olmadığından puanlar ×{f1(res.scale)} ile ölçeklendi (“tahmin”; takımların OPR/puan oranlarının medyanı). Bizim sıramız ile resmi OPR sırası
               belirgin ayrışırsa takım işaretlenir: <b className="text-bad">▲ fazla</b> = biz olduğundan iyi görüyoruz, <b className="text-warn">▼ az</b> = olduğundan zayıf görüyoruz.
             </p>
           </section>

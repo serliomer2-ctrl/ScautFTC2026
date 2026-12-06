@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { labelOf } from '../schema.js';
 import { predictMatch } from '../lib/analytics.js';
 import { ftcSummary, useFtcEvent } from './FtcScoutInfo.jsx';
@@ -88,6 +88,11 @@ export default function Briefing({ stats, pitByTeam, myTeam }) {
   const upcoming = (ev?.matches || []).filter((m) => !m.played);
   const myNext = upcoming.filter((m) => [...m.red.teams, ...m.blue.teams].includes(mine));
   const [key, setKey] = useState(() => myNext[0]?.key || upcoming[0]?.key || '');
+  useEffect(() => {
+    if (!ev) return;
+    if (!key || !ev.matches.some((x) => x.key === key)) setKey(myNext[0]?.key || upcoming[0]?.key || '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ev?.code, ev?.fetchedAt]);
   const [manual, setManual] = useState({ r1: '', r2: '', b1: '', b2: '' });
   const [full, setFull] = useState(false);
   const byNum = useMemo(() => Object.fromEntries(stats.map((t) => [t.num, t])), [stats]);

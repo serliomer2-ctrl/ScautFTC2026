@@ -44,6 +44,7 @@ import { emptyRecord, migrate, validate } from './schema.js';
 import { teamStats } from './lib/analytics.js';
 import { isPractice } from './lib/matchKind.js';
 import { FtcTeamHistory, ScoutVsReal } from './components/FtcScoutInfo.jsx';
+import { DraftSim, FinalRanking, MatchAnimator, RecordCheck } from './components/SimTools.jsx';
 import { encodeRecord, roomRecords } from './lib/rooms.js';
 import { enqueue, loadLastSync, loadQueue, loadSession, loadToken, saveSession, subscribe, syncNow } from './lib/store.js';
 import {
@@ -66,7 +67,7 @@ const MAIN = [
   { id: 'tasks', icon: '✅', label: 'Görevler', subs: [['tasks', 'Görevler']] },
   { id: 'sync', icon: '📡', label: 'Sync / QR', subs: [['list', 'Sync']] },
   { id: 'teams', icon: '🏆', label: 'Takımlar', subs: [['teams', 'Takımlar']], master: true },
-  { id: 'strategy', icon: '🧠', label: 'Strateji', subs: [['brief', '📣 Brifing'], ['picklist', '📋 Liste'], ['alliance', '🤝 İttifak'], ['predict', '🎲 Simül.'], ['report', '📄 Rapor']], master: true },
+  { id: 'strategy', icon: '🧠', label: 'Strateji', subs: [['brief', '📣 Brifing'], ['picklist', '📋 Liste'], ['alliance', '🤝 İttifak'], ['draft', '🎯 Seçim'], ['predict', '🎲 Simül.'], ['report', '📄 Rapor']], master: true },
 ];
 const mainOf = (leaf) => MAIN.find((m) => m.subs.some(([id]) => id === leaf)) || MAIN[0];
 
@@ -1070,7 +1071,12 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
           </div>
         )}
         {tab === 'teams' && !selectedTeam && teamsView === 'real' ? (
-          <ScoutVsReal stats={stats} scoring={prefs.scoring} onOpen={setSelectedTeam} />
+          <>
+            <ScoutVsReal stats={stats} scoring={prefs.scoring} onOpen={setSelectedTeam} />
+            <div className="mt-3">
+              <RecordCheck stats={stats} scoring={prefs.scoring} />
+            </div>
+          </>
         ) : tab === 'teams' && !selectedTeam && teamsView === 'heat' ? (
           <HeatMap records={records} />
         ) : tab === 'teams' && !selectedTeam && teamsView === 'grid' ? (
@@ -1110,12 +1116,23 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
           </div>
         )}
 
+        {tab === 'draft' && <DraftSim stats={stats} myTeam={prefs.myTeam} />}
+        {tab === 'predict' && (
+          <div className="mb-4">
+            <MatchAnimator stats={stats} myTeam={prefs.myTeam} />
+          </div>
+        )}
         {tab === 'predict' && (
           <PredictorView stats={stats} scoring={prefs.scoring} setScoring={(s) => setPrefs((p) => ({ ...p, scoring: s }))} />
         )}
         {tab === 'predict' && (
           <div className="mt-4">
             <EventSchedule stats={stats} myTeam={prefs.myTeam} />
+          </div>
+        )}
+        {tab === 'predict' && (
+          <div className="mt-4">
+            <FinalRanking stats={stats} myTeam={prefs.myTeam} />
           </div>
         )}
       </main>
