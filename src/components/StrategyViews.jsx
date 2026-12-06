@@ -4,13 +4,20 @@ import { Bar } from './Charts.jsx';
 import { f1, pct } from './TeamsView.jsx';
 import { FtcBadge, FtcEventBar, useFtcEvent } from './FtcScoutInfo.jsx';
 
-function TeamSelect({ stats, value, onChange, placeholder = 'Takım seç', exclude = [] }) {
+function TeamSelect({ stats, value, onChange, placeholder = 'Takım seç', exclude = [], extra = [] }) {
+  // extra: scout verisi olmayan ama seçilebilmesi gereken takımlar (ör. kendi takımımız, FTCScout listesi)
+  const more = [...new Set(extra.map(String))].filter((n) => n && !stats.some((t) => t.num === n)).sort((a, b) => Number(a) - Number(b));
   return (
     <select className="input" value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">{placeholder}</option>
       {stats.map((t) => (
         <option key={t.num} value={t.num} disabled={exclude.includes(t.num) && t.num !== value}>
           #{t.num} {t.name} ({f1(t.points)} p)
+        </option>
+      ))}
+      {more.map((n) => (
+        <option key={n} value={n} disabled={exclude.includes(n) && n !== value}>
+          #{n} (scout verisi yok)
         </option>
       ))}
     </select>
@@ -41,7 +48,7 @@ export function AllianceView({ stats, onOpenTeam, myTeam, setMyTeam }) {
     }
   });
   const ranking = useMemo(() => {
-    const base = myTeam ? partnerRanking(stats, myTeam) : [];
+    const base = partnerRanking(stats, myTeam || '');
     if (!useOpr || !ftc.hasOpr) return base;
     // FTCScout OPR'ı (resmi sonuçlar) uyum puanına %30 ağırlıkla kat
     const maxOpr = Math.max(1e-9, ...Object.values(ftc.teams).map((t) => t.opr ?? 0));
@@ -57,10 +64,17 @@ export function AllianceView({ stats, onOpenTeam, myTeam, setMyTeam }) {
   const toggle = (num) =>
     setCompare((c) => (c.includes(num) ? c.filter((x) => x !== num) : c.length >= 4 ? [...c.slice(1), num] : [...c, num]));
 
-  if (stats.length < 2) return <div className="card text-center text-muted">Karşılaştırma için en az 2 takımın verisi gerekli.</div>;
+  // FTCScout'ta olup scout edilmemiş takımlar (OPR'a göre)
+  const ftcOnly = Object.values(ftc.teams)
+    .filter((f) => f.number !== String(myTeam) && !stats.some((t) => t.num === f.number))
+    .sort((a, b) => (b.opr ?? -1) - (a.opr ?? -1) || (a.rank ?? 999) - (b.rank ?? 999));
 
   return (
     <div className="grid gap-4">
+      <FtcEventBar ftc={ftc} />
+      {stats.length < 2 ? (
+        <div className="card text-center text-muted">Karşılaştırma için en az 2 takımın scouting verisi gerekli.</div>
+      ) : (
       <section className="card grid gap-3">
         <h2 className="text-lg font-bold">⚖️ Takım Karşılaştırma <span className="text-sm font-normal text-muted">(en fazla 4)</span></h2>
         <div className="flex flex-wrap gap-2">
@@ -99,15 +113,18 @@ export function AllianceView({ stats, onOpenTeam, myTeam, setMyTeam }) {
           </div>
         )}
       </section>
+      )}
 
-      <FtcEventBar ftc={ftc} />
       <section className="card grid gap-3">
         <h2 className="text-lg font-bold">🤝 İttifak Partneri Önerisi</h2>
         <p className="text-sm text-muted">
           Kendi takımınızı seçin; partnerler beklenen puan (%55), sizin zayıf olduğunuz rolleri tamamlama (%20),
           tutarlılık (%15) ve sürücü puanına (%10) göre sıralanır.
         </p>
-        <TeamSelect stats={stats} value={myTeam} onChange={setMyTeam} placeholder="Bizim takımımız…" />
+        <TeamSelect stats={stats} value={myTeam} onChange={setMyTeam} placeholder="Bizim takımımız…" extra={[myTeam, ...Object.keys(ftc.teams)]} />
+        {myTeam && ftc.teams[myTeam] && (
+          <p className="text-sm">Bizim takım #{myTeam}: <FtcBadge f={ftc.teams[myTeam]} /></p>
+        )}
         {ftc.hasOpr && (
           <label className="flex items-center gap-2 text-sm">
             <input
@@ -152,6 +169,19 @@ export function AllianceView({ stats, onOpenTeam, myTeam, setMyTeam }) {
             )}
           </button>
         ))}
+        {ranking.length === 0 && <p className="text-sm text-muted">Scouting verisi olan takım yok.</p>}
+        {ftcOnly.length > 0 && (
+          <>
+            <h3 className="mt-2 text-sm font-bold">📡 Scout edilmemiş takımlar (FTCScout OPR'ına göre)</h3>
+            {ftcOnly.slice(0, 12).map((f) => (
+              <div key={f.number} className="rounded-xl border border-line bg-raised p-3">
+                <div className="font-bold">#{f.number}</div>
+                <FtcBadge f={f} />
+              </div>
+            ))}
+            {ftcOnly.length > 12 && <p className="text-xs text-muted">+{ftcOnly.length - 12} takım daha (tamamı 📋 Liste'de)</p>}
+          </>
+        )}
       </section>
     </div>
   );
