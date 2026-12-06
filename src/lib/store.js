@@ -129,27 +129,58 @@ async function proxyCall(path, body) {
     );
   }
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(j.error || `Sunucu hatası (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(j.error || `Sunucu hatası (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
   return j;
 }
 
+const stripOp = ({ type, room, roomId, item, by }) => ({ type, room, roomId, item, ...(by ? { by } : {}) });
+const isRejected = (e) => e?.status >= 400 && e?.status < 500; // sunucu bu işlemi kabul etmiyor (ağ/5xx değil)
+
 async function proxySync() {
-  const ops = loadQueue();
-  let db;
-  if (!ops.length) db = normalize((await proxyCall('/data')).data);
-  else {
-    // Worker birleştirme + sha/409 tekrarını sunucuda yapar; 100'lük paketler halinde gönder
-    for (let i = 0; i < ops.length; i += 100) {
-      const chunk = ops.slice(i, i + 100);
-      db = normalize((await proxyCall('/sync', { ops: chunk.map(({ type, room, roomId, item }) => ({ type, room, roomId, item })) })).data);
-      const sent = new Set(chunk.map((o) => o.opId));
-      write(K.queue, loadQueue().filter((o) => !sent.has(o.opId)));
+  const queue = loadQueue();
+  const ops = queue.filter((o) => !o.held);
+  const heldBefore = queue.filter((o) => o.held);
+  let db = null;
+  let pushed = 0;
+  const drop = (ids) => write(K.queue, loadQueue().filter((o) => !ids.has(o.opId)));
+  const hold = (op, reason) =>
+    write(K.queue, loadQueue().map((o) => (o.opId === op.opId ? { ...o, held: { reason: String(reason || '').slice(0, 200), at: new Date().toISOString() } } : o)));
+  // Tek işlem gönder: sunucu reddederse işlem SİLİNMEZ, kenarda bekletilir; diğerleri yoluna devam eder
+  const sendOne = async (op) => {
+    try {
+      db = normalize((await proxyCall('/sync', { ops: [stripOp(op)] })).data);
+      drop(new Set([op.opId]));
+      pushed++;
+      return true;
+    } catch (e) {
+      if (isRejected(e)) return hold(op, e.message), false;
+      throw e;
+    }
+  };
+  // Worker birleştirme + sha/409 tekrarını sunucuda yapar; 100'lük paketler halinde gönder
+  for (let i = 0; i < ops.length; i += 100) {
+    const chunk = ops.slice(i, i + 100);
+    try {
+      db = normalize((await proxyCall('/sync', { ops: chunk.map(stripOp) })).data);
+      drop(new Set(chunk.map((o) => o.opId)));
+      pushed += chunk.length;
+    } catch (e) {
+      if (!isRejected(e)) throw e; // ağ / sunucu hatası: hepsi kuyrukta kalır, sonra tekrar denenir
+      for (const op of chunk) await sendOne(op); // paketteki tek bir sorunlu işlem diğerlerini kilitlemesin
     }
   }
+  // Önceden bekletilenleri tekrar dene (sunucu güncellenmiş olabilir); başarısızlık senkronizasyonu bozmaz
+  for (const op of heldBefore) await sendOne(op).catch(() => false);
+  if (!db) db = normalize((await proxyCall('/data')).data);
   write(K.cache, db);
   write(K.lastSync, new Date().toISOString());
   emit();
-  return { pushed: ops.length };
+  const held = loadQueue().filter((o) => o.held);
+  return { pushed, held: held.length, heldReason: held[0]?.held?.reason || '' };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

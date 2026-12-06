@@ -386,8 +386,18 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
       setSync((s) => ({ ...s, busy: true, online: true }));
       try {
         const r = await syncNow();
-        setSync({ busy: false, error: '', last: new Date().toISOString(), online: true });
-        if (manual) flash(r.needsToken ? 'Veri çekildi. Göndermek için GitHub anahtarı gerekli' : r.pushed ? `${r.pushed} işlem gönderildi ✓` : 'Güncel ✓', r.needsToken ? 'error' : 'ok');
+        setSync({ busy: false, error: '', last: new Date().toISOString(), online: true, held: r.held || 0, heldReason: r.heldReason || '' });
+        if (manual)
+          flash(
+            r.needsToken
+              ? 'Veri çekildi. Göndermek için GitHub anahtarı gerekli'
+              : r.held
+                ? `${r.pushed ? `${r.pushed} işlem gönderildi ✓ · ` : ''}${r.held} işlem sunucu güncellenince gönderilecek`
+                : r.pushed
+                  ? `${r.pushed} işlem gönderildi ✓`
+                  : 'Güncel ✓',
+            r.needsToken ? 'error' : 'ok',
+          );
       } catch (e) {
         setSync((s) => ({ ...s, busy: false, error: e.message }));
         if (manual) flash(e.message, 'error');
@@ -736,14 +746,16 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   const exportRows = records.map(({ _pending, ...r }) => r);
   const hasToken = !!PROXY_URL || !!loadToken();
 
-  const statusColor = !sync.online ? 'bg-bad' : sync.error ? 'bg-bad' : queueLen ? 'bg-accent' : 'bg-ok';
+  const statusColor = !sync.online ? 'bg-bad' : sync.error ? 'bg-bad' : sync.held ? 'bg-warn' : queueLen ? 'bg-accent' : 'bg-ok';
   const statusText = !sync.online
     ? `Çevrimdışı · ${queueLen} bekliyor`
     : sync.busy
       ? 'Senkronize ediliyor…'
       : sync.error
         ? 'Hata – tekrar denenecek'
-        : queueLen
+        : sync.held
+          ? `Güncel · ${sync.held} işlem sunucu güncellemesini bekliyor`
+          : queueLen
           ? `${queueLen} işlem bekliyor${hasToken ? '' : ' (anahtar yok)'}`
           : `Güncel · ${ago(sync.last)}`;
 
