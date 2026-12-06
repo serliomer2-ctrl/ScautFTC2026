@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   adminDeleteSpace, adminEnterSpace, adminListSpaces, adminResetPassword, adminStats,
-  deleteMessage, deleteUser, listAccounts, listSentMessages, sendAdminMessage, setBanned,
+  adminTransferData, deleteMessage, deleteUser, listAccounts, listSentMessages,
+  readSpaceData, sendAdminMessage, setBanned,
 } from '../lib/tenancy.js';
 
 /**
@@ -19,6 +20,8 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
   const [tab, setTab] = useState('accounts');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  // 🔁 Taşı/Kopyala: from/to = roomId, recs = kaynağın kayıtları, sel = seçili id'ler
+  const [tf, setTf] = useState({ from: '', to: '', recs: null, loading: false, sel: {} });
 
   const load = async () => {
     setErr('');
@@ -108,6 +111,52 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
     onClose();
   });
 
+  /* 🔁 Taşı/Kopyala: yalnızca anahtarı bilinen alanlar aktarılabilir */
+  const keyed = useMemo(() => spaces.filter((s) => s.key), [spaces]);
+  const srcSpace = useMemo(() => keyed.find((s) => s.roomId === tf.from) || null, [keyed, tf.from]);
+  const dstSpace = useMemo(() => keyed.find((s) => s.roomId === tf.to) || null, [keyed, tf.to]);
+  useEffect(() => {
+    if (!srcSpace) { setTf((t) => ({ ...t, recs: null, sel: {}, loading: false })); return; }
+    let cancel = false;
+    setTf((t) => ({ ...t, recs: null, sel: {}, loading: true }));
+    readSpaceData(auth, srcSpace)
+      .then((recs) => { if (!cancel) setTf((t) => ({ ...t, recs, loading: false })); })
+      .catch((x) => { if (!cancel) { setErr(x.message || String(x)); setTf((t) => ({ ...t, loading: false })); } });
+    return () => { cancel = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tf.from]);
+
+  const recLabel = (r) => {
+    if (r.kind === 'pit') return `#${r.team?.number || '?'} · 🔧 Pit${r.team?.name ? ` · ${r.team.name}` : ''}`;
+    const t = r.match?.teamNumber ?? '?';
+    const m = r.match?.matchNumber ?? '?';
+    return `#${t} · Maç ${m}${r.match?.teamName ? ` · ${r.match.teamName}` : ''}${r.scouter ? ` · ${r.scouter}` : ''}`;
+  };
+  const selIds = () => Object.keys(tf.sel).filter((id) => tf.sel[id]);
+  const toggleSel = (id) => setTf((t) => ({ ...t, sel: { ...t.sel, [id]: !t.sel[id] } }));
+  const allSelected = tf.recs && tf.recs.length > 0 && tf.recs.every((r) => tf.sel[r.id]);
+  const toggleAll = () => setTf((t) => {
+    const next = {};
+    if (!allSelected) for (const r of (t.recs || [])) next[r.id] = true;
+    return { ...t, sel: next };
+  });
+  const doTransfer = (move) => {
+    if (!srcSpace || !dstSpace) return;
+    const ids = selIds();
+    const n = ids.length || (tf.recs ? tf.recs.length : 0);
+    const verb = move ? 'TAŞIMAK' : 'KOPYALAMAK';
+    // eslint-disable-next-line no-alert
+    if ((prompt(`${n} kaydı "${srcSpace.name}" → "${dstSpace.name}" ${verb} için ${move ? 'TASI' : 'KOPYALA'} yazın.${move ? ' (Taşıma: kayıtlar kaynaktan silinir.)' : ' (Kopyalama: kaynak değişmez.)'}`) || '').trim().toLocaleUpperCase('tr') !== (move ? 'TASI' : 'KOPYALA')) return;
+    run(async () => {
+      const count = await adminTransferData(auth, srcSpace, dstSpace, ids, move);
+      flash(`${count} kayıt ${dstSpace.name} → ${move ? 'taşındı' : 'kopyalandı'}.`);
+      // kaynağı tazele
+      const recs = await readSpaceData(auth, srcSpace).catch(() => tf.recs);
+      setTf((t) => ({ ...t, recs, sel: {} }));
+      await load();
+    });
+  };
+
   const Stat = ({ n, l }) => (
     <div className="rounded-2xl border border-line bg-raised p-3 text-center">
       <div className="text-2xl font-extrabold tabular-nums">{n}</div>
@@ -141,13 +190,13 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
       {msg && <p className="rounded-xl bg-ok/15 p-3 text-sm font-semibold text-ok">{msg}</p>}
       {err && <p className="rounded-xl bg-bad/15 p-3 text-sm font-semibold text-bad">{err}</p>}
 
-      <div className="grid grid-cols-3 gap-2">
-        {[['accounts', `👤 Hesaplar`], ['spaces', `🏠 Alanlar`], ['messages', `📣 Mesaj`]].map(([k, l]) => (
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[['accounts', `👤 Hesaplar`], ['spaces', `🏠 Alanlar`], ['transfer', `🔁 Taşı`], ['messages', `📣 Mesaj`]].map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={`btn min-h-[48px] border-2 text-sm ${tab === k ? 'border-accent bg-accent text-accent-fg' : 'border-line bg-raised'}`}>{l}</button>
         ))}
       </div>
 
-      {tab !== 'messages' && <input id="admin-q" className="input" placeholder="Ad, kullanıcı adı veya takım ara" value={q} onChange={(e) => setQ(e.target.value)} />}
+      {(tab === 'accounts' || tab === 'spaces') && <input id="admin-q" className="input" placeholder="Ad, kullanıcı adı veya takım ara" value={q} onChange={(e) => setQ(e.target.value)} />}
 
       {tab === 'accounts' && (
         <section className="grid gap-2">
@@ -232,6 +281,63 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
             </div>
           ))}
           {rows && !filteredSpaces.length && <p className="text-sm text-muted">Alan bulunamadı.</p>}
+        </section>
+      )}
+
+      {tab === 'transfer' && (
+        <section className="grid gap-3">
+          <p className="text-xs text-muted">
+            Bir takım/odanın kayıtlarını başka bir takım/odaya <b>kopyalayın</b> (kaynak kalır) veya <b>taşıyın</b> (kaynaktan silinir).
+            Yalnızca anahtarı bilinen alanlar aktarılabilir. Hiç kayıt seçmezseniz kaynaktaki <b>tüm</b> kayıtlar aktarılır
+            (bir takımın tüm verisini başka takıma taşımak için).
+          </p>
+
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm">
+              <span className="font-bold text-muted">Kaynak (nereden)</span>
+              <select className="input" value={tf.from} onChange={(e) => setTf((t) => ({ ...t, from: e.target.value }))}>
+                <option value="">— Seçin —</option>
+                {keyed.map((s) => <option key={s.roomId} value={s.roomId}>{s.kind === 'team' ? '🏠' : '🤝'} {s.name} ({s.count})</option>)}
+              </select>
+            </label>
+            <label className="grid gap-1 text-sm">
+              <span className="font-bold text-muted">Hedef (nereye)</span>
+              <select className="input" value={tf.to} onChange={(e) => setTf((t) => ({ ...t, to: e.target.value }))}>
+                <option value="">— Seçin —</option>
+                {keyed.filter((s) => s.roomId !== tf.from).map((s) => <option key={s.roomId} value={s.roomId}>{s.kind === 'team' ? '🏠' : '🤝'} {s.name} ({s.count})</option>)}
+              </select>
+            </label>
+          </div>
+
+          {keyed.length < 2 && <p className="rounded-xl bg-warn/15 p-3 text-sm text-warn">Aktarım için anahtarı bilinen en az iki alan gerekir. Bir alanın anahtarı, o alandaki en az bir üye uygulamayı açtığında bilinir.</p>}
+
+          {tf.loading && <p className="text-sm text-muted">Kaynak kayıtları açılıyor…</p>}
+
+          {srcSpace && tf.recs && (
+            <div className="grid gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <button className="text-xs font-bold text-accent underline" onClick={toggleAll} disabled={!tf.recs.length}>
+                  {allSelected ? 'Seçimi kaldır' : 'Tümünü seç'}
+                </button>
+                <span className="text-xs text-muted">{selIds().length ? `${selIds().length} seçili` : `${tf.recs.length} kayıt (hepsi)`}</span>
+              </div>
+              <div className="grid max-h-72 gap-1 overflow-auto rounded-2xl border-2 border-line bg-raised p-2">
+                {tf.recs.length === 0 && <p className="p-2 text-sm text-muted">Bu alanda aktarılacak kayıt yok.</p>}
+                {tf.recs.map((r) => (
+                  <label key={r.id} className="flex cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 text-sm hover:bg-surface">
+                    <input type="checkbox" className="h-4 w-4" checked={!!tf.sel[r.id]} onChange={() => toggleSel(r.id)} />
+                    <span className="truncate">{recLabel(r)}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <button className="btn-primary min-h-[48px]" disabled={busy || !srcSpace || !dstSpace || !(tf.recs && tf.recs.length)} onClick={() => doTransfer(false)}>📄 Kopyala</button>
+            <button className="btn min-h-[48px] border-2 border-warn bg-warn/10 text-warn" disabled={busy || !srcSpace || !dstSpace || !(tf.recs && tf.recs.length)} onClick={() => doTransfer(true)}>📦 Taşı</button>
+          </div>
+          <p className="text-xs text-muted">Not: Maç kaydı kopyalanırken yeni kimlik alır (hedefte bağımsız kopya olur). Pit kaydı hedef takımın tek pit kaydı olarak yazılır. Aktarım geri alınamaz; önemli veride önce kopyayla deneyin.</p>
         </section>
       )}
 

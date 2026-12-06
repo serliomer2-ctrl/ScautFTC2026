@@ -618,3 +618,65 @@ export function markMessagesSeen(ids) {
   for (const id of ids) seen.add(id);
   saveSeen(seen);
 }
+
+/* ---------------- yönetici: kayıt kopyalama / taşıma ---------------- */
+/** Bir alanın maç + pit kayıtlarını (şifre çözülmüş) döndürür. Yalnızca yönetici, anahtar gerekir. */
+export async function readSpaceData(auth, space) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  if (!space?.key) throw new Error('Bu alanın anahtarı yok (içini okuyamam)');
+  const key = await importKey(space.key);
+  const map = new Map();
+  for (const it of loadCache().records[space.roomId] || []) map.set(it.id, it);
+  for (const o of loadQueue()) if (o.type === 'record' && o.roomId === space.roomId) map.set(o.item.id, o.item);
+  const out = [];
+  for (const it of map.values()) {
+    if (!it.enc) continue;
+    let rec;
+    try {
+      rec = await decryptJSON(key, it.enc);
+    } catch {
+      continue;
+    }
+    if (rec.deleted) continue;
+    if (rec.kind && rec.kind !== 'pit') continue; // yalnızca maç + pit kayıtları
+    out.push(rec);
+  }
+  return out.sort((a, b) => String(a.match?.teamNumber || a.team?.number || '').localeCompare(String(b.match?.teamNumber || b.team?.number || ''), 'tr'));
+}
+
+/** Bir odadaki pit kaydının deterministik id'si (oda + takım no). PitScouting.pitId ile aynı. */
+async function pitIdFor(roomId, teamNumber) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${roomId}:${teamNumber}`));
+  return 'pit:' + [...new Uint8Array(buf)].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Kayıtları kaynaktan hedefe kopyalar (move=false) veya taşır (move=true).
+ * - Maç kaydı: kopyada yeni id (hedefte çakışmaz, bağımsız kopyadır); taşımada id korunur.
+ * - Pit kaydı: hedef odanın deterministik id'si verilir (takım başına tek pit korunur); taşımada kaynaktan silinir.
+ * ids verilirse yalnızca o kayıtlar; verilmezse hepsi aktarılır (bir takımın tüm verisini başka takıma taşımak için).
+ */
+export async function adminTransferData(auth, fromSpace, toSpace, ids, move) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  if (!fromSpace?.key || !toSpace?.key) throw new Error('Kaynak ve hedef alanın anahtarı gerekli');
+  if (fromSpace.roomId === toSpace.roomId) throw new Error('Kaynak ve hedef aynı alan olamaz');
+  await requireOnline();
+  const all = await readSpaceData(auth, fromSpace);
+  const want = ids && ids.length ? new Set(ids) : null;
+  const sel = want ? all.filter((r) => want.has(r.id)) : all;
+  if (!sel.length) throw new Error('Aktarılacak kayıt seçilmedi');
+  const now = new Date().toISOString();
+  const toKey = await importKey(toSpace.key);
+  const fromKey = move ? await importKey(fromSpace.key) : null;
+  for (const rec of sel) {
+    const { _pending, _consensus, ...clean } = rec;
+    let id;
+    if (clean.kind === 'pit') id = await pitIdFor(toSpace.roomId, clean.team?.number || '');
+    else if (move) id = clean.id;
+    else id = (crypto.randomUUID && crypto.randomUUID()) || `copy-${rand(12)}`;
+    await addEncRecord(toSpace.roomId, toKey, { ...clean, id, roomId: toSpace.roomId, updatedAt: now });
+    if (move) await addEncRecord(fromSpace.roomId, fromKey, { id: clean.id, roomId: fromSpace.roomId, deleted: true, updatedAt: now });
+  }
+  await syncNow();
+  return sel.length;
+}
