@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { f1 } from './TeamsView.jsx';
 import { teamPenalty } from '../lib/penalties.js';
+import { FtcBadge, FtcEventBar, useFtcEvent } from './FtcScoutInfo.jsx';
 
 /**
  * İnteraktif ittifak seçim listesi (Picklist)
@@ -32,6 +33,12 @@ export default function Picklist({ stats, roomId, myTeam, pitByTeam, scoring = {
   }, [st, roomId]);
 
   const byNum = useMemo(() => Object.fromEntries(stats.map((t) => [t.num, t])), [stats]);
+  // FTCScout: etkinlikteki tüm takımlar (scout edilmemiş olanlar da listeye girer)
+  const ftc = useFtcEvent();
+  const ftcOnly = useMemo(() => Object.keys(ftc.teams).filter((n) => !byNum[n]), [ftc.teams, byNum]);
+  const exists = (n) => !!(byNum[n] || ftc.teams[n]);
+  const oprOf = (n) => ftc.teams[n]?.opr ?? -1;
+  const rankOf = (n) => ftc.teams[n]?.rank ?? 9999;
   // Faz 5: Net Katkı (brüt − rakibe kazandırılan ceza) ve Yüksek Ceza Riski
   const pen = useMemo(() => Object.fromEntries(stats.map((t) => [t.num, teamPenalty(t, scoring)])), [stats, scoring]);
   const max = useMemo(
@@ -44,19 +51,27 @@ export default function Picklist({ stats, roomId, myTeam, pitByTeam, scoring = {
   );
   const w = st.weights;
   const wSum = w.auto + w.tele + w.end || 1;
-  const score = (t) => (100 * (w.auto * (t.autoPts / max.auto) + w.tele * (t.telePts / max.tele) + w.end * (t.endPts / max.end))) / wSum;
+  const score = (t) => (!t ? -1 : (100 * (w.auto * (t.autoPts / max.auto) + w.tele * (t.telePts / max.tele) + w.end * (t.endPts / max.end))) / wSum);
 
   // Sırada olmayan yeni takımlar sona (skora göre) eklenir; verisi silinen takımlar düşer
   const order = useMemo(() => {
-    const known = st.order.filter((n) => byNum[n]);
+    const known = st.order.filter(exists);
     const fresh = stats.filter((t) => !known.includes(t.num)).sort((a, b) => score(b) - score(a)).map((t) => t.num);
-    return [...known, ...fresh];
+    const fresh2 = ftcOnly.filter((n) => !known.includes(n)).sort((a, b) => oprOf(b) - oprOf(a) || rankOf(a) - rankOf(b));
+    return [...known, ...fresh, ...fresh2];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st.order, stats, byNum, w.auto, w.tele, w.end]);
+  }, [st.order, stats, byNum, ftcOnly, ftc.teams, w.auto, w.tele, w.end]);
 
   const set = (patch) => setSt((s) => ({ ...s, ...patch }));
-  const autoSort = (by) =>
-    set({ order: [...stats].sort((a, b) => (by === 'avg' ? b.points - a.points : by === 'net' ? pen[b.num].net - pen[a.num].net : score(b) - score(a))).map((t) => t.num) });
+  const autoSort = (by) => {
+    if (by === 'opr' || by === 'rank') {
+      const all = [...new Set([...stats.map((t) => t.num), ...Object.keys(ftc.teams)])];
+      // FTCScout verisi olmayanlar sona, kendi aralarında ağırlıklı skora göre
+      return set({ order: all.sort((a, b) => (by === 'opr' ? oprOf(b) - oprOf(a) : rankOf(a) - rankOf(b)) || score(byNum[b]) - score(byNum[a])) });
+    }
+    const key2 = (n) => { const t = byNum[n]; return !t ? -1e9 : by === 'avg' ? t.points : by === 'net' ? pen[n].net : score(t); };
+    set({ order: [...order].sort((a, b) => key2(b) - key2(a) || oprOf(b) - oprOf(a)) });
+  };
   const move = (from, to) => {
     if (to < 0 || to >= order.length || from === to) return;
     const o = [...order];
@@ -89,12 +104,19 @@ export default function Picklist({ stats, roomId, myTeam, pitByTeam, scoring = {
     setDrag(null);
   }
 
-  if (!stats.length) return <div className="card text-center text-muted">Picklist için önce maç verisi gerekli.</div>;
+  if (!stats.length && !ftcOnly.length)
+    return (
+      <div className="grid gap-3">
+        <FtcEventBar ftc={ftc} />
+        <div className="card text-center text-muted">Picklist için önce maç verisi gerekli (ya da yukarıdan FTCScout etkinliği yükleyin).</div>
+      </div>
+    );
   const picked = order.filter((n) => st.status[n] === 'picked').length;
   const crossed = order.filter((n) => st.status[n] === 'crossed').length;
 
   return (
     <div className="grid gap-3">
+      <FtcEventBar ftc={ftc} />
       <section className="card grid gap-3">
         <h2 className="text-lg font-bold">⚖️ Ağırlıklar</h2>
         {[
@@ -112,6 +134,12 @@ export default function Picklist({ stats, roomId, myTeam, pitByTeam, scoring = {
           <button className="btn-primary px-1 text-sm" onClick={() => autoSort('weighted')}>⇅ Ağırlıklı</button>
           <button className="btn-ghost px-1 text-sm" onClick={() => autoSort('avg')}>⇅ Ort. puan</button>
           <button className="btn-ghost px-1 text-sm" onClick={() => autoSort('net')}>⇅ Net katkı</button>
+          {Object.keys(ftc.teams).length > 0 && (
+            <>
+              <button className="btn-ghost px-1 text-sm" disabled={!ftc.hasOpr} onClick={() => autoSort('opr')}>📡 OPR</button>
+              <button className="btn-ghost px-1 text-sm" onClick={() => autoSort('rank')}>📡 Sıralama</button>
+            </>
+          )}
         </div>
       </section>
 
@@ -155,13 +183,18 @@ export default function Picklist({ stats, roomId, myTeam, pitByTeam, scoring = {
                 {pitByTeam[n]?.pit?.photo && <img src={pitByTeam[n].pit.photo} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />}
                 <span className={`min-w-0 ${s === 'crossed' ? 'text-muted line-through decoration-bad decoration-2' : ''}`}>
                   <span className="block truncate font-extrabold">#{n} {s === 'picked' && <span className="text-ok">✓ Seçildi</span>}{s === 'crossed' && <span className="text-bad"> Elendi</span>}</span>
-                  <span className="block truncate text-xs text-muted">
-                    {t.name || '—'} · {t.n} maç · ort {f1(t.points)} · net {f1(pen[n]?.net)}
-                    {pen[n]?.risk && <b className="ml-1 rounded bg-bad px-1 text-[10px] text-white">CEZA RİSKİ</b>}
-                  </span>
+                  {t ? (
+                    <span className="block truncate text-xs text-muted">
+                      {t.name || '—'} · {t.n} maç · ort {f1(t.points)} · net {f1(pen[n]?.net)}
+                      {pen[n]?.risk && <b className="ml-1 rounded bg-bad px-1 text-[10px] text-white">CEZA RİSKİ</b>}
+                    </span>
+                  ) : (
+                    <span className="block truncate text-xs text-muted">Scouting verisi yok</span>
+                  )}
+                  <FtcBadge f={ftc.teams[n]} />
                 </span>
               </button>
-              <span className="w-12 text-right text-xl font-extrabold tabular-nums text-accent">{Math.round(score(t))}</span>
+              <span className="w-12 text-right text-xl font-extrabold tabular-nums text-accent">{t ? Math.round(score(t)) : '—'}</span>
               <span className="grid">
                 <button type="button" className="h-6 w-8 rounded bg-raised text-xs disabled:opacity-30" disabled={i === 0} onClick={() => move(i, i - 1)} aria-label="Yukarı">▲</button>
                 <button type="button" className="mt-0.5 h-6 w-8 rounded bg-raised text-xs disabled:opacity-30" disabled={i === order.length - 1} onClick={() => move(i, i + 1)} aria-label="Aşağı">▼</button>
@@ -170,7 +203,7 @@ export default function Picklist({ stats, roomId, myTeam, pitByTeam, scoring = {
           );
         })}
       </ol>
-      <p className="text-xs text-muted">Satıra dokunun: Seçildi → Elendi → temizle. ⠿ tutamacından sürükleyin. Sağdaki sayı ağırlıklı skordur (0–100).</p>
+      <p className="text-xs text-muted">Satıra dokunun: Seçildi → Elendi → temizle. ⠿ tutamacından sürükleyin. Sağdaki sayı ağırlıklı skordur (0–100, bizim scouting verimizden). 📡 satırı FTCScout'un resmi sıra / G-M-B / OPR bilgisidir.</p>
     </div>
   );
 }

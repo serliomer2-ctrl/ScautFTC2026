@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { partnerRanking, predictMatch } from '../lib/analytics.js';
 import { Bar } from './Charts.jsx';
 import { f1, pct } from './TeamsView.jsx';
+import { FtcBadge, FtcEventBar, useFtcEvent } from './FtcScoutInfo.jsx';
 
 function TeamSelect({ stats, value, onChange, placeholder = 'Takım seç', exclude = [] }) {
   return (
@@ -31,7 +32,26 @@ const COLORS = ['rgb(var(--accent))', 'rgb(var(--alliance-blue))', 'rgb(var(--ok
 
 export function AllianceView({ stats, onOpenTeam, myTeam, setMyTeam }) {
   const [compare, setCompare] = useState([]);
-  const ranking = useMemo(() => (myTeam ? partnerRanking(stats, myTeam) : []), [stats, myTeam]);
+  const ftc = useFtcEvent();
+  const [useOpr, setUseOpr] = useState(() => {
+    try {
+      return localStorage.getItem('bb2.alliance.opr') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const ranking = useMemo(() => {
+    const base = myTeam ? partnerRanking(stats, myTeam) : [];
+    if (!useOpr || !ftc.hasOpr) return base;
+    // FTCScout OPR'ı (resmi sonuçlar) uyum puanına %30 ağırlıkla kat
+    const maxOpr = Math.max(1e-9, ...Object.values(ftc.teams).map((t) => t.opr ?? 0));
+    return base
+      .map((p) => {
+        const o = ftc.teams[p.team.num]?.opr;
+        return o == null ? p : { ...p, baseScore: p.score, score: 0.7 * p.score + 0.3 * (100 * Math.max(0, o)) / maxOpr };
+      })
+      .sort((a, b) => b.score - a.score);
+  }, [stats, myTeam, useOpr, ftc.teams, ftc.hasOpr]);
   const picked = compare.map((n) => stats.find((t) => t.num === n)).filter(Boolean);
 
   const toggle = (num) =>
@@ -80,6 +100,7 @@ export function AllianceView({ stats, onOpenTeam, myTeam, setMyTeam }) {
         )}
       </section>
 
+      <FtcEventBar ftc={ftc} />
       <section className="card grid gap-3">
         <h2 className="text-lg font-bold">🤝 İttifak Partneri Önerisi</h2>
         <p className="text-sm text-muted">
@@ -87,6 +108,22 @@ export function AllianceView({ stats, onOpenTeam, myTeam, setMyTeam }) {
           tutarlılık (%15) ve sürücü puanına (%10) göre sıralanır.
         </p>
         <TeamSelect stats={stats} value={myTeam} onChange={setMyTeam} placeholder="Bizim takımımız…" />
+        {ftc.hasOpr && (
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-5 w-5"
+              checked={useOpr}
+              onChange={(e) => {
+                setUseOpr(e.target.checked);
+                try {
+                  localStorage.setItem('bb2.alliance.opr', e.target.checked ? '1' : '0');
+                } catch { /* yok */ }
+              }}
+            />
+            📡 FTCScout OPR'ını da hesaba kat (%30)
+          </label>
+        )}
         {!stats.some((t) => t.num === myTeam) && myTeam && (
           <p className="text-sm text-muted">Bu takımın kaydı yok; yalnızca partnerin gücüne göre sıralanıyor.</p>
         )}
@@ -99,6 +136,7 @@ export function AllianceView({ stats, onOpenTeam, myTeam, setMyTeam }) {
                 <div className="text-xs text-muted">
                   Birlikte ≈ {f1(p.combined)} puan · {p.team.n} maç{p.lowData ? ' · ⚠️ az veri' : ''}
                 </div>
+                <FtcBadge f={ftc.teams[p.team.num]} />
               </div>
               <div className="text-right">
                 <div className="text-2xl font-extrabold text-accent">{Math.round(p.score)}</div>

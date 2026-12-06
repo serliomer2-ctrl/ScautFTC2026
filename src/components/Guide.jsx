@@ -111,6 +111,7 @@ const SECTIONS = [
     id: 'strateji', t: '🧠 Strateji (Master)', body: [
       ['📣 Brifing', 'Sıradaki maç için sürücülere tam ekran özet: rakip tehlikesi, otonom başlangıçları, aksiyon maddeleri.'],
       ['📋 Picklist', 'Ağırlıklı/Net Katkı’ya göre sıralama, sürükle-bırak; Seçildi/Elendi işaretleme.'],
+      ['📡 FTCScout ile ittifak seçimi', 'Picklist ve İttifak ekranının üstündeki “FTCScout verisi” kutusundan etkinlik seçin (Turnuva Programı’nda seçtiğiniz etkinlik otomatik gelir). Her takımın yanında resmi sıra, galibiyet-mağlubiyet-beraberlik ve OPR (maç başına tahmini puan katkısı; oto/TeleOp ayrı) görünür. Etkinlikteki scout edilmemiş takımlar da listeye girer. Picklist’te “📡 OPR” / “📡 Sıralama” ile sıralayabilir, İttifak’ta OPR’ı partner önerisine %30 ağırlıkla katabilirsiniz.'],
       ['🤝 İttifak', 'Karşılaştırma, kafa kafaya, partner önerisi ve 🧬 Sinerji/What-If (3 robotluk eleme ittifakı).'],
       ['🎲 Simül. & 📄 Rapor', '2’ye 2 maç tahmini, FTCScout programı (etkinlik kodunu girin ya da “Türkiye”, “İstanbul”, “Hisar” gibi arayın; program yayınlanmadıysa kayıtlı takımlar görünür, sayfa açıkken 2 dk’da bir kendiliğinden yenilenir), 🧮 Puan Modeli (kural kitabına göre ayarlayın). Rapor: 🖨 Yazdır/PDF ve 🎤 Jüri Sunum Modu.'],
     ],

@@ -112,6 +112,18 @@ export function normalizeMatch(m) {
   };
 }
 
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 10) / 10 : null);
+
+/** Strateji ekranlarında son seçilen etkinlik */
+export const LAST_EVENT_KEY = 'bb2.event.last';
+export function lastEventPref() {
+  try {
+    return JSON.parse(localStorage.getItem(LAST_EVENT_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
 export async function loadEvent(season, code) {
   const c = code.trim().toUpperCase();
   // Üç istek birbirinden bağımsız: biri yavaş/başarısız olsa da gelenler kullanılır
@@ -129,7 +141,20 @@ export async function loadEvent(season, code) {
   const matches = mR.status === 'fulfilled' ? (mR.value || []).map(normalizeMatch).sort((a, b) => (a.time || '').localeCompare(b.time || '')) : null;
   const teams = tR.status === 'fulfilled'
     ? (tR.value || [])
-        .map((t) => ({ number: String(t.teamNumber), rank: t.stats?.rank ?? null, wins: t.stats?.wins, losses: t.stats?.losses, ties: t.stats?.ties }))
+        .map((t) => ({
+          number: String(t.teamNumber),
+          rank: t.stats?.rank ?? null,
+          wins: t.stats?.wins,
+          losses: t.stats?.losses,
+          ties: t.stats?.ties,
+          // İttifak seçimi için resmi istatistikler (cezasız puanlar)
+          played: t.stats?.qualMatchesPlayed ?? null,
+          rp: t.stats?.rp ?? null,
+          opr: num(t.stats?.opr?.totalPointsNp),
+          oprAuto: num(t.stats?.opr?.autoPoints),
+          oprDc: num(t.stats?.opr?.dcPoints),
+          avg: num(t.stats?.avg?.totalPointsNp),
+        }))
         .sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || Number(a.number) - Number(b.number))
     : null;
   const info = iR.status === 'fulfilled' ? iR.value : null;
