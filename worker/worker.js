@@ -45,22 +45,26 @@ export default {
     const json = (body, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
+    const raw = (body, status = 200) =>
+      new Response(body, { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     if (origin && !originOk) return json({ error: `Bu siteden erişime izin yok (${origin}). Cloudflare'de ALLOWED_ORIGIN değerini kontrol edin.` }, 403);
     const url = new URL(request.url);
     try {
       if (url.pathname === '/' || url.pathname === '/health')
-        return json({ ok: true, app: 'biobuzz-scout-sync', version: 2, config: { token: !!env.GITHUB_TOKEN, owner: env.DATA_OWNER || null, repo: env.DATA_REPO || null, allowedOrigin: env.ALLOWED_ORIGIN || null } });
+        return json({ ok: true, app: 'biobuzz-scout-sync', version: 3, config: { token: !!env.GITHUB_TOKEN, owner: env.DATA_OWNER || null, repo: env.DATA_REPO || null, allowedOrigin: env.ALLOWED_ORIGIN || null } });
       if (!env.GITHUB_TOKEN || !env.DATA_OWNER || !env.DATA_REPO) return json({ error: 'Worker ayarları eksik (GITHUB_TOKEN / DATA_OWNER / DATA_REPO)' }, 500);
       if (request.method === 'GET' && url.pathname === '/data') {
-        const { data } = await getFile(env);
-        return json({ data: normalize(data) });
+        // Ayrıştırmadan aynen ilet (CPU tasarrufu); uygulama zaten normalize ediyor
+        const text = await getText(env);
+        return raw(`{"data":${text.length ? text : 'null'}}`);
       }
       if (request.method === 'POST' && url.pathname === '/sync') {
         const body = await request.json().catch(() => null);
         const ops = validateOps(body?.ops);
-        const result = await commit(env, ops);
-        return json(result);
+        const { body: out } = await commit(env, ops);
+        return raw(out);
       }
       return json({ error: 'Bulunamadı' }, 404);
     } catch (e) {
@@ -155,67 +159,77 @@ const gh = (env, path, init = {}) =>
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'biobuzz-scout-worker',
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init.headers || {}),
     },
   });
 const filePath = (env) => (env.DATA_PATH || 'scouting_data.json').split('/').map(encodeURIComponent).join('/');
 
-function b64ToUtf8(b64) {
-  const bin = atob(b64.replace(/\s/g, ''));
-  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-}
-function utf8ToB64(str) {
-  const bytes = new TextEncoder().encode(str);
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
+// Not: Ücretsiz planda istek başına ~10 ms CPU var. Büyük dosyada base64 çözme/kodlama bu sınırı
+// aşıyordu (istek kesilir → tarayıcıda CORS hatası gibi görünür). Bu yüzden dosya HAM metin olarak
+// okunur, yazma da Git Data API ile düz metin gönderilerek yapılır; base64 hiç kullanılmaz.
 
 async function ghFail(res) {
   const msg = (await res.json().catch(() => ({}))).message || res.statusText;
   throw new HttpError(502, `GitHub ${res.status}: ${msg}`);
 }
 
-async function getFile(env) {
-  const q = env.DATA_BRANCH ? `?ref=${encodeURIComponent(env.DATA_BRANCH)}` : '';
-  const res = await gh(env, `/contents/${filePath(env)}${q}`, { cf: { cacheTtl: 0 } });
-  if (res.status === 404) return { data: null, sha: null };
+let defaultBranch = null; // isolate ömrü boyunca önbellek
+async function branchName(env) {
+  if (env.DATA_BRANCH) return env.DATA_BRANCH;
+  if (defaultBranch) return defaultBranch;
+  const res = await gh(env, '');
   if (!res.ok) await ghFail(res);
-  const j = await res.json();
-  let b64 = j.content;
-  if (!b64 && j.size > 0) {
-    const br = await gh(env, `/git/blobs/${j.sha}`);
-    if (!br.ok) await ghFail(br);
-    b64 = (await br.json()).content;
-  }
-  const text = b64 ? b64ToUtf8(b64) : '';
-  return { data: text.trim() ? JSON.parse(text) : null, sha: j.sha };
+  return (defaultBranch = (await res.json()).default_branch || 'main');
 }
 
-/** Optimistic concurrency: oku(sha) → birleştir → sha ile yaz; 409 ise tekrar */
+/** Dosyanın ham metni ('' = dosya yok). ref verilirse o commit'teki hali. */
+async function getText(env, ref) {
+  const r = ref || env.DATA_BRANCH;
+  const q = r ? `?ref=${encodeURIComponent(r)}` : '';
+  const res = await gh(env, `/contents/${filePath(env)}${q}`, { headers: { Accept: 'application/vnd.github.raw' }, cf: { cacheTtl: 0 } });
+  if (res.status === 404) return '';
+  if (!res.ok) await ghFail(res);
+  return new TextDecoder().decode(await res.arrayBuffer());
+}
+
+async function ghJson(env, path, init) {
+  const res = await gh(env, path, init);
+  if (!res.ok) {
+    if (res.status === 409 || res.status === 422) return { conflict: true, status: res.status };
+    await ghFail(res);
+  }
+  return res.json();
+}
+
+/** Optimistic concurrency: dal ucunu oku → birleştir → yeni commit → dalı ileri sar (fast-forward değilse tekrar) */
 async function commit(env, ops) {
-  for (let attempt = 1; attempt <= 8; attempt++) {
-    const { data, sha } = await getFile(env);
-    const { next, applied } = applyOps(normalize(data), ops);
-    if (!applied) return { data: next, applied: 0 };
+  const branch = await branchName(env);
+  const ref = `/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`;
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    const head = await ghJson(env, ref);
+    const headSha = head.object.sha;
+    const text = await getText(env, headSha);
+    const { next, applied } = applyOps(normalize(text.length ? JSON.parse(text) : null), ops);
+    if (!applied) return { body: `{"data":${text.length ? text : 'null'},"applied":0}` };
     next.updatedAt = new Date().toISOString();
     const content = JSON.stringify(next, null, 2) + '\n';
     if (content.length > MAX_FILE_BYTES) throw new HttpError(507, 'Veri dosyası boyut sınırına ulaştı');
     const scouters = [...new Set(ops.map((o) => o.item?.scouter || o.room?.createdBy).filter((s) => typeof s === 'string'))].slice(0, 5);
-    const res = await gh(env, `/contents/${filePath(env)}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        message: `scout: ${applied} değişiklik${scouters.length ? ` (${scouters.join(', ')})` : ''}`,
-        content: utf8ToB64(content),
-        ...(sha ? { sha } : {}),
-        ...(env.DATA_BRANCH ? { branch: env.DATA_BRANCH } : {}),
-      }),
+    const parent = await ghJson(env, `/git/commits/${headSha}`);
+    const tree = await ghJson(env, '/git/trees', {
+      method: 'POST',
+      body: JSON.stringify({ base_tree: parent.tree.sha, tree: [{ path: env.DATA_PATH || 'scouting_data.json', mode: '100644', type: 'blob', content }] }),
     });
-    if (res.ok) return { data: next, applied };
-    if (res.status === 409 || res.status === 422) {
-      await new Promise((r) => setTimeout(r, 200 * attempt + Math.random() * 300));
-      continue;
-    }
-    await ghFail(res);
+    const c = await ghJson(env, '/git/commits', {
+      method: 'POST',
+      body: JSON.stringify({ message: `scout: ${applied} değişiklik${scouters.length ? ` (${scouters.join(', ')})` : ''}`, tree: tree.sha, parents: [headSha] }),
+    });
+    const upd = await ghJson(env, `/git/refs/heads/${branch.split('/').map(encodeURIComponent).join('/')}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sha: c.sha, force: false }),
+    });
+    if (!upd.conflict) return { body: `{"data":${content},"applied":${applied}}` };
+    await new Promise((r) => setTimeout(r, 200 * attempt + Math.random() * 300));
   }
   throw new HttpError(503, 'Çok fazla eşzamanlı yazma, tekrar deneyin');
 }

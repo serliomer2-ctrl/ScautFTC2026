@@ -124,7 +124,7 @@ async function proxyCall(path, body) {
     const reachable = await fetch(PROXY_URL + '/health', { mode: 'no-cors', cache: 'no-store' }).then(() => true, () => false);
     throw new Error(
       reachable
-        ? 'Sunucu cevap veriyor ama erişime izin vermiyor – Cloudflare\'deki Worker kodu güncel değil (worker.js yeniden yapıştırılıp Deploy edilmeli) ya da ALLOWED_ORIGIN hatalı. Kayıtlar cihazda bekliyor.'
+        ? 'Sunucu isteği tamamlayamadı (geçici yoğunluk/limit olabilir) – birazdan tekrar deneyin. Sürerse Cloudflare\'deki Worker güncel değil ya da ALLOWED_ORIGIN hatalı olabilir. Kayıtlar cihazda bekliyor.'
         : 'Sunucuya ulaşılamadı (Worker adresi yanlış ya da ağ engelliyor) – kayıtlar cihazda bekliyor',
     );
   }
