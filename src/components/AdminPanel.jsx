@@ -111,10 +111,11 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
     onClose();
   });
 
-  /* 🔁 Taşı/Kopyala: yalnızca anahtarı bilinen alanlar aktarılabilir */
-  const keyed = useMemo(() => spaces.filter((s) => s.key), [spaces]);
+  /* 🔁 Taşı/Kopyala: anahtarı bilinen özel alanlar + tüm açık turnuva odaları (anahtarsız) */
+  const keyed = useMemo(() => spaces.filter((s) => s.key || s.kind === 'public'), [spaces]);
   const srcSpace = useMemo(() => keyed.find((s) => s.roomId === tf.from) || null, [keyed, tf.from]);
   const dstSpace = useMemo(() => keyed.find((s) => s.roomId === tf.to) || null, [keyed, tf.to]);
+  const spaceIcon = (k) => (k === 'team' ? '🏠' : k === 'public' ? '🌐' : '🤝');
   useEffect(() => {
     if (!srcSpace) { setTf((t) => ({ ...t, recs: null, sel: {}, loading: false })); return; }
     let cancel = false;
@@ -267,10 +268,10 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
           {filteredSpaces.map((s) => (
             <div key={s.roomId} className="grid gap-2 rounded-2xl border-2 border-line bg-raised p-3">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="text-2xl">{s.kind === 'team' ? '🏠' : '🤝'}</span>
+                <span className="text-2xl">{spaceIcon(s.kind)}</span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-extrabold">{s.name}</div>
-                  <div className="text-xs text-muted">{s.kind === 'team' ? 'Takım' : 'Ortak oda'} · {s.count} kayıt{s.createdBy ? ` · kuran: ${s.createdBy}` : ''}</div>
+                  <div className="text-xs text-muted">{s.kind === 'team' ? 'Takım' : s.kind === 'public' ? 'Turnuva odası' : 'Ortak oda'} · {s.count} kayıt{s.createdBy ? ` · kuran: ${s.createdBy}` : ''}</div>
                 </div>
                 {s.key
                   ? <button className="btn-primary min-h-[44px] px-4" disabled={busy} onClick={() => enter(s)}>Gir</button>
@@ -287,9 +288,9 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
       {tab === 'transfer' && (
         <section className="grid gap-3">
           <p className="text-xs text-muted">
-            Bir takım/odanın kayıtlarını başka bir takım/odaya <b>kopyalayın</b> (kaynak kalır) veya <b>taşıyın</b> (kaynaktan silinir).
-            Yalnızca anahtarı bilinen alanlar aktarılabilir. Hiç kayıt seçmezseniz kaynaktaki <b>tüm</b> kayıtlar aktarılır
-            (bir takımın tüm verisini başka takıma taşımak için).
+            Bir alanın kayıtlarını başka bir alana <b>kopyalayın</b> (kaynak kalır) veya <b>taşıyın</b> (kaynaktan silinir).
+            Kaynak/hedef: 🏠 takım, 🤝 ortak oda veya 🌐 turnuva odası olabilir — her yöne aktarım mümkün.
+            Hiç kayıt seçmezseniz kaynaktaki <b>tüm</b> kayıtlar aktarılır (bir takımın/odanın tüm verisini taşımak için).
           </p>
 
           <div className="grid gap-2 sm:grid-cols-2">
@@ -297,19 +298,19 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
               <span className="font-bold text-muted">Kaynak (nereden)</span>
               <select className="input" value={tf.from} onChange={(e) => setTf((t) => ({ ...t, from: e.target.value }))}>
                 <option value="">— Seçin —</option>
-                {keyed.map((s) => <option key={s.roomId} value={s.roomId}>{s.kind === 'team' ? '🏠' : '🤝'} {s.name} ({s.count})</option>)}
+                {keyed.map((s) => <option key={s.roomId} value={s.roomId}>{spaceIcon(s.kind)} {s.name} ({s.count})</option>)}
               </select>
             </label>
             <label className="grid gap-1 text-sm">
               <span className="font-bold text-muted">Hedef (nereye)</span>
               <select className="input" value={tf.to} onChange={(e) => setTf((t) => ({ ...t, to: e.target.value }))}>
                 <option value="">— Seçin —</option>
-                {keyed.filter((s) => s.roomId !== tf.from).map((s) => <option key={s.roomId} value={s.roomId}>{s.kind === 'team' ? '🏠' : '🤝'} {s.name} ({s.count})</option>)}
+                {keyed.filter((s) => s.roomId !== tf.from).map((s) => <option key={s.roomId} value={s.roomId}>{spaceIcon(s.kind)} {s.name} ({s.count})</option>)}
               </select>
             </label>
           </div>
 
-          {keyed.length < 2 && <p className="rounded-xl bg-warn/15 p-3 text-sm text-warn">Aktarım için anahtarı bilinen en az iki alan gerekir. Bir alanın anahtarı, o alandaki en az bir üye uygulamayı açtığında bilinir.</p>}
+          {keyed.length < 2 && <p className="rounded-xl bg-warn/15 p-3 text-sm text-warn">Aktarım için en az iki alan gerekir. Takım/ortak oda için anahtarın bilinmesi gerekir (o alandan en az bir üye uygulamayı açınca bilinir); turnuva odaları (🌐) anahtarsız aktarılabilir.</p>}
 
           {tf.loading && <p className="text-sm text-muted">Kaynak kayıtları açılıyor…</p>}
 

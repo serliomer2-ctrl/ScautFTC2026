@@ -508,18 +508,23 @@ export function adminListSpaces(auth, accounts) {
   }
   const out = [];
   for (const [id, meta] of Object.entries(cache.rooms || {})) {
-    if (!id.startsWith('prv:') || cache.deletedRooms?.[id]) continue;
+    if (cache.deletedRooms?.[id]) continue;
+    const isPrv = id.startsWith('prv:');
+    // v1 turnuva odaları = açık (şifresiz) "pub:" odalar; sistem odaları hariç
+    const isPub = id.startsWith('pub:') && !id.startsWith('pub:sys-') && id !== 'pub:team-accounts';
+    if (!isPrv && !isPub) continue;
     out.push({
       roomId: id,
       name: meta.name || id,
-      kind: id.startsWith('prv:room-') ? 'shared' : 'team',
+      kind: isPub ? 'public' : id.startsWith('prv:room-') ? 'shared' : 'team',
       createdBy: meta.createdBy || null,
-      count: (cache.records[id] || []).filter((r) => !r.deleted && !/^(member:|part:|task:)/.test(r.id)).length,
+      count: (cache.records[id] || []).filter((r) => !r.deleted && !/^(member:|part:|task:|note:)/.test(r.id)).length,
       key: keyOf.get(id) || null,
       people: peopleOf.get(id) || [],
     });
   }
-  return out.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, 'tr') : a.kind === 'team' ? -1 : 1));
+  const rank = { team: 0, shared: 1, public: 2 };
+  return out.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, 'tr') : (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9)));
 }
 
 /** Panel üst özeti */
@@ -620,22 +625,28 @@ export function markMessagesSeen(ids) {
 }
 
 /* ---------------- yönetici: kayıt kopyalama / taşıma ---------------- */
-/** Bir alanın maç + pit kayıtlarını (şifre çözülmüş) döndürür. Yalnızca yönetici, anahtar gerekir. */
+const isPublicRoom = (roomId) => String(roomId || '').startsWith('pub:');
+
+/**
+ * Bir alanın maç + pit kayıtlarını döndürür (yalnızca yönetici).
+ * Özel alanlar (takım/ortak oda) için anahtar gerekir ve içerik çözülür;
+ * açık turnuva odaları (pub:) düz metindir, anahtar gerekmez.
+ */
 export async function readSpaceData(auth, space) {
   if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
-  if (!space?.key) throw new Error('Bu alanın anahtarı yok (içini okuyamam)');
-  const key = await importKey(space.key);
+  const pub = isPublicRoom(space?.roomId);
+  if (!pub && !space?.key) throw new Error('Bu alanın anahtarı yok (içini okuyamam)');
+  const key = pub ? null : await importKey(space.key);
   const map = new Map();
   for (const it of loadCache().records[space.roomId] || []) map.set(it.id, it);
   for (const o of loadQueue()) if (o.type === 'record' && o.roomId === space.roomId) map.set(o.item.id, o.item);
   const out = [];
   for (const it of map.values()) {
-    if (!it.enc) continue;
     let rec;
-    try {
-      rec = await decryptJSON(key, it.enc);
-    } catch {
-      continue;
+    if (it.enc) {
+      try { rec = await decryptJSON(key, it.enc); } catch { continue; }
+    } else {
+      rec = it; // açık turnuva odası: kayıt düz metindir
     }
     if (rec.deleted) continue;
     if (rec.kind && rec.kind !== 'pit') continue; // yalnızca maç + pit kayıtları
@@ -644,21 +655,31 @@ export async function readSpaceData(auth, space) {
   return out.sort((a, b) => String(a.match?.teamNumber || a.team?.number || '').localeCompare(String(b.match?.teamNumber || b.team?.number || ''), 'tr'));
 }
 
-/** Bir odadaki pit kaydının deterministik id'si (oda + takım no). PitScouting.pitId ile aynı. */
+/** Özel bir odadaki pit kaydının deterministik id'si (oda + takım no). PitScouting.pitId ile aynı. */
 async function pitIdFor(roomId, teamNumber) {
+  if (isPublicRoom(roomId)) return `pit:${teamNumber}`; // açık odada id = pit:<takım>
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${roomId}:${teamNumber}`));
   return 'pit:' + [...new Uint8Array(buf)].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Bir kaydı alana yazar: açık oda → düz metin; özel alan → hedef anahtarıyla şifreli. */
+async function writeRecordTo(space, key, rec) {
+  if (isPublicRoom(space.roomId)) enqueue({ type: 'record', roomId: space.roomId, item: rec });
+  else await addEncRecord(space.roomId, key, rec);
+}
+
 /**
  * Kayıtları kaynaktan hedefe kopyalar (move=false) veya taşır (move=true).
+ * Kaynak/hedef takım, ortak oda veya açık turnuva odası (pub:) olabilir — her kombinasyon desteklenir.
  * - Maç kaydı: kopyada yeni id (hedefte çakışmaz, bağımsız kopyadır); taşımada id korunur.
  * - Pit kaydı: hedef odanın deterministik id'si verilir (takım başına tek pit korunur); taşımada kaynaktan silinir.
  * ids verilirse yalnızca o kayıtlar; verilmezse hepsi aktarılır (bir takımın tüm verisini başka takıma taşımak için).
  */
 export async function adminTransferData(auth, fromSpace, toSpace, ids, move) {
   if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
-  if (!fromSpace?.key || !toSpace?.key) throw new Error('Kaynak ve hedef alanın anahtarı gerekli');
+  const fromPub = isPublicRoom(fromSpace?.roomId);
+  const toPub = isPublicRoom(toSpace?.roomId);
+  if ((!fromPub && !fromSpace?.key) || (!toPub && !toSpace?.key)) throw new Error('Kaynak ve hedef alanın anahtarı gerekli');
   if (fromSpace.roomId === toSpace.roomId) throw new Error('Kaynak ve hedef aynı alan olamaz');
   await requireOnline();
   const all = await readSpaceData(auth, fromSpace);
@@ -666,16 +687,16 @@ export async function adminTransferData(auth, fromSpace, toSpace, ids, move) {
   const sel = want ? all.filter((r) => want.has(r.id)) : all;
   if (!sel.length) throw new Error('Aktarılacak kayıt seçilmedi');
   const now = new Date().toISOString();
-  const toKey = await importKey(toSpace.key);
-  const fromKey = move ? await importKey(fromSpace.key) : null;
+  const toKey = toPub ? null : await importKey(toSpace.key);
+  const fromKey = move && !fromPub ? await importKey(fromSpace.key) : null;
   for (const rec of sel) {
     const { _pending, _consensus, ...clean } = rec;
     let id;
     if (clean.kind === 'pit') id = await pitIdFor(toSpace.roomId, clean.team?.number || '');
     else if (move) id = clean.id;
     else id = (crypto.randomUUID && crypto.randomUUID()) || `copy-${rand(12)}`;
-    await addEncRecord(toSpace.roomId, toKey, { ...clean, id, roomId: toSpace.roomId, updatedAt: now });
-    if (move) await addEncRecord(fromSpace.roomId, fromKey, { id: clean.id, roomId: fromSpace.roomId, deleted: true, updatedAt: now });
+    await writeRecordTo(toSpace, toKey, { ...clean, id, roomId: toSpace.roomId, updatedAt: now });
+    if (move) await writeRecordTo(fromSpace, fromKey, { id: clean.id, roomId: fromSpace.roomId, deleted: true, updatedAt: now });
   }
   await syncNow();
   return sel.length;
