@@ -56,9 +56,30 @@ export default {
         return json({ ok: true, app: 'biobuzz-scout-sync', version: 3, config: { token: !!env.GITHUB_TOKEN, owner: env.DATA_OWNER || null, repo: env.DATA_REPO || null, allowedOrigin: env.ALLOWED_ORIGIN || null } });
       if (!env.GITHUB_TOKEN || !env.DATA_OWNER || !env.DATA_REPO) return json({ error: 'Worker ayarları eksik (GITHUB_TOKEN / DATA_OWNER / DATA_REPO)' }, 500);
       if (request.method === 'GET' && url.pathname === '/data') {
-        // Ayrıştırmadan aynen ilet (CPU tasarrufu); uygulama zaten normalize ediyor
-        const text = await getText(env);
-        return raw(`{"data":${text.length ? text : 'null'}}`);
+        // Dosyayı okumadan/ayrıştırmadan akış olarak ilet (CPU ≈ 0); uygulama zaten normalize ediyor
+        const q = env.DATA_BRANCH ? `?ref=${encodeURIComponent(env.DATA_BRANCH)}` : '';
+        const res = await gh(env, `/contents/${filePath(env)}${q}`, { headers: { Accept: 'application/vnd.github.raw' }, cf: { cacheTtl: 0 } });
+        if (res.status === 404 || !res.body || res.headers.get('content-length') === '0') return raw('{"data":null}');
+        if (!res.ok) await ghFail(res);
+        const enc = new TextEncoder();
+        const { readable, writable } = new TransformStream();
+        (async () => {
+          const w = writable.getWriter();
+          try {
+            await w.write(enc.encode('{"data":'));
+            const r = res.body.getReader();
+            for (;;) {
+              const { done, value } = await r.read();
+              if (done) break;
+              await w.write(value);
+            }
+            await w.write(enc.encode('}'));
+            await w.close();
+          } catch (e) {
+            await w.abort(e).catch(() => {});
+          }
+        })();
+        return raw(readable);
       }
       if (request.method === 'POST' && url.pathname === '/sync') {
         const body = await request.json().catch(() => null);
