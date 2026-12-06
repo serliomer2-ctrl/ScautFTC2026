@@ -138,3 +138,9 @@ input[type='range'] { accent-color: rgb(var(--accent)); height: 2.25rem; }
   .print-area .no-print { display: none !important; }
   .print-area section { break-inside: avoid; box-shadow: none !important; }
 }
+
+/* Genel arayüz özelleştirme (src/lib/domCustom.js) */
+html:not(.bb-editing) [data-bb-hidden] { display: none !important; }
+html.bb-editing [data-bb-hidden] { opacity: 0.35; outline: 2px dashed rgb(var(--bad)); outline-offset: 2px; }
+html.bb-picking main *:hover, html.bb-picking header *:hover, html.bb-picking nav *:hover { cursor: pointer; }
+[data-bb-sel] { outline: 3px solid rgb(var(--accent)) !important; outline-offset: 2px; }

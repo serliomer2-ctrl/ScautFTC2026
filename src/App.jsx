@@ -46,7 +46,8 @@ import { isPractice } from './lib/matchKind.js';
 import { FtcTeamHistory, OfficialMatches, ScoutVsReal } from './components/FtcScoutInfo.jsx';
 import { StreamScout } from './components/StreamScout.jsx';
 import { ACCENTS, COLOR_TOKENS, DEFAULT_UI, FONTS, TEXT_SIZES, applyUi, rgbToHex } from './lib/uiPrefs.js';
-import { Arrange, Box, CustomProvider, EMPTY_CUSTOM, EditBar, sortByOrder } from './lib/custom.jsx';
+import { Arrange, Box, CustomProvider, DomCustomizer, EMPTY_CUSTOM, EditBar, PickLayer, sortByOrder } from './lib/custom.jsx';
+import { sigName } from './lib/domCustom.js';
 import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
 import { LiveWatcher } from './components/LiveWatch.jsx';
 import { encodeRecord, roomRecords } from './lib/rooms.js';
@@ -351,6 +352,10 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
       return { ...p, ui: { ...DEFAULT_UI, ...p.ui, custom: typeof fn === 'function' ? fn(cur) : fn } };
     });
   const [editing, setEditing] = useState(false);
+  const [picking, setPicking] = useState(false);
+  useEffect(() => {
+    if (!editing) setPicking(false);
+  }, [editing]);
   const visibleMain = orderedMain(custom, MAIN.filter((m) => (role === 'master' || !m.master) && (m.id === 'scout' || !hiddenTabs.includes(m.id) || mainOf(tab).id === m.id)));
   const visibleSubs = (m) => {
     const subs = m.subs.filter(([id]) => !hiddenTabs.includes(id) || id === tab);
@@ -800,8 +805,12 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   return (
     <CustomProvider cfg={custom} setCfg={setCustom} editing={editing}>
     <div className="mx-auto min-h-screen max-w-3xl px-4 pb-44">
+      <DomCustomizer cfg={custom} editing={editing} />
+      {editing && picking && <PickLayer cfg={custom} setCfg={setCustom} />}
       {editing && (
         <EditBar
+          picking={picking}
+          setPicking={setPicking}
           onDone={() => setEditing(false)}
           onReset={() => confirm('Tüm ekran düzenlemeleri (yazılar, sıralar, gizlenenler, menü) silinsin mi?') && setCustom({ ...EMPTY_CUSTOM })}
         />
@@ -876,7 +885,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
           >
             {role === 'master' ? '🧠 Master' : '📝 Scouter'}
           </button>
-          <button className="btn-ghost min-h-[44px] w-11 px-0" onClick={() => setShowPrefs((v) => !v)} title="Ayarlar" aria-label="Ayarlar">⚙</button>
+          <button className="btn-ghost min-h-[44px] w-11 px-0" onClick={() => setShowPrefs((v) => !v)} title="Ayarlar" aria-label="Ayarlar" data-noedit>⚙</button>
           {space ? (
             <button className="btn-ghost min-h-[44px] px-3 text-sm" onClick={onLeave} title="Takım / ortak oda değiştir">⇄ Alan</button>
           ) : (
@@ -1290,11 +1299,11 @@ function AppearanceSettings({ prefs, setPrefs, onEdit }) {
     }
   };
   return (
-    <details className="rounded-2xl border border-line bg-raised/40 p-3" open>
+    <details data-noedit className="rounded-2xl border border-line bg-raised/40 p-3" open>
       <summary className="cursor-pointer select-none font-bold">🎨 Görünüm (bu cihaz)</summary>
       <div className="mt-3 grid gap-4">
         <button className="btn-primary min-h-[52px] w-full" onClick={onEdit}>✏️ Ekranları düzenle</button>
-        <p className="-mt-2 text-xs text-muted">Detaylı scout, maç ekranı, pit ve diğer ekranlarda her bölümü/alanı taşıyın, gizleyin, adını, ikonunu ve seçenek yazılarını değiştirin.</p>
+        <p className="-mt-2 text-xs text-muted">Formlardaki her bölümü/alanı taşıyın, gizleyin, adını, ikonunu ve seçenek yazılarını değiştirin. Düzenleme modunda <b>👆 Seç</b> ile uygulamanın her yerindeki her yazıyı, düğmeyi ve kartı değiştirebilir, gizleyebilir, rengini ve boyutunu ayarlayabilirsiniz.</p>
         <div className="grid gap-2">
           <span className="label mb-0">Vurgu rengi (düğmeler, seçili sekmeler)</span>
           <div className="flex flex-wrap gap-2">
@@ -1433,6 +1442,31 @@ function AppearanceSettings({ prefs, setPrefs, onEdit }) {
             {groups.flatMap((m) => m.subs.map(([id, label]) => <option key={id} value={id}>{m.subs.length > 1 ? `${navLabel(cfg, m)} › ${subLabel(cfg, id, label)}` : navLabel(cfg, m)}</option>))}
           </select>
         </label>
+        {(Object.keys(cfg.texts || {}).length > 0 || (cfg.hides || []).length > 0 || Object.keys(cfg.styles || {}).length > 0) && (
+          <details className="rounded-xl bg-raised/60 p-2">
+            <summary className="cursor-pointer select-none text-sm font-bold">👆 Seçerek yapılan değişiklikler ({Object.keys(cfg.texts || {}).length + (cfg.hides || []).length + Object.keys(cfg.styles || {}).length})</summary>
+            <div className="mt-2 grid gap-1 text-xs">
+              {Object.entries(cfg.texts || {}).map(([o, v]) => (
+                <div key={`t${o}`} className="flex items-center gap-2 rounded-lg bg-raised px-2 py-1">
+                  <span className="min-w-0 flex-1 truncate" data-noedit-text>🔤 {o} → <b>{v}</b></span>
+                  <button className="min-h-[32px] px-2 text-muted" onClick={() => setCfg((c) => { const t = { ...c.texts }; delete t[o]; return { ...c, texts: t }; })} aria-label={`${o} yazısını geri al`}>↺</button>
+                </div>
+              ))}
+              {(cfg.hides || []).map((h) => (
+                <div key={`h${h}`} className="flex items-center gap-2 rounded-lg bg-raised px-2 py-1">
+                  <span className="min-w-0 flex-1 truncate" data-noedit-text>🙈 {sigName(h)}</span>
+                  <button className="min-h-[32px] px-2 text-muted" onClick={() => setCfg((c) => ({ ...c, hides: (c.hides || []).filter((x) => x !== h) }))} aria-label={`${sigName(h)} göster`}>👁</button>
+                </div>
+              ))}
+              {Object.keys(cfg.styles || {}).map((h) => (
+                <div key={`s${h}`} className="flex items-center gap-2 rounded-lg bg-raised px-2 py-1">
+                  <span className="min-w-0 flex-1 truncate" data-noedit-text>🎨 {sigName(h)}</span>
+                  <button className="min-h-[32px] px-2 text-muted" onClick={() => setCfg((c) => { const st = { ...c.styles }; delete st[h]; return { ...c, styles: st }; })} aria-label={`${sigName(h)} stilini sıfırla`}>↺</button>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
         <details className="rounded-xl bg-raised/60 p-2">
           <summary className="cursor-pointer select-none text-sm font-bold">📤 Görünümü paylaş / yükle</summary>
           <div className="mt-2 grid gap-2">

@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { KIND_NAMES, candidatesAt, kindOf, sigOf, startDomCustom } from './domCustom.js';
 
 /**
  * Arayüz özelleştirme altyapısı (Ayarlar → 🎨 Görünüm → ✏️ Ekranları düzenle).
@@ -8,7 +9,7 @@ import React, { createContext, useContext, useState } from 'react';
  * cfg = { labels: {cid: 'yazı'}, icons: {cid: '🙂'}, hidden: {cid: true}, order: {grup: [cid...]} }
  * Seçenek yazıları: labels[`${cid}.opt.${değer}`]
  */
-export const EMPTY_CUSTOM = { labels: {}, icons: {}, hidden: {}, order: {} };
+export const EMPTY_CUSTOM = { labels: {}, icons: {}, hidden: {}, order: {}, texts: {}, hides: [], styles: {} };
 const Ctx = createContext({ cfg: EMPTY_CUSTOM, editing: false, setCfg: () => {} });
 
 export function CustomProvider({ cfg, setCfg, editing, children }) {
@@ -161,16 +162,157 @@ function EditBox({ el, first, last, onMove }) {
   );
 }
 
-/** Ekranın üstünde düzenleme modu çubuğu */
-export function EditBar({ onDone, onReset }) {
+/** Düzenleme modu çubuğu: ekranın altında yüzen küçük panel (maç ekranında da görünür) */
+export function EditBar({ onDone, onReset, picking, setPicking }) {
   return (
-    <div className="sticky top-0 z-40 -mx-4 mb-3 flex items-center gap-2 border-b-2 border-accent bg-bg/95 px-4 py-2 backdrop-blur">
-      <span className="flex-1 text-sm leading-tight">
-        <b>✏️ Düzenleme modu</b>
-        <span className="block text-xs text-muted">↑ ↓ taşı · ✏️ ad/ikon · 🙈 gizle · sekmeler arasında gezinebilirsiniz</span>
-      </span>
-      <button type="button" className="btn-ghost min-h-[40px] px-3 text-xs" onClick={onReset}>↺</button>
-      <button type="button" className="btn-primary min-h-[40px] px-4 text-sm" onClick={onDone}>Bitti</button>
+    <div data-noedit className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+150px)] z-[60] flex justify-center px-2 pointer-events-none">
+      <div className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border-2 border-accent bg-bg/95 py-1 pl-3 pr-1 shadow-2xl backdrop-blur">
+        <span className="text-xs font-bold leading-tight">
+          ✏️ Düzenleme modu
+          <span className="block text-[10px] font-normal text-muted">{picking ? 'Bir yazıya/öğeye dokunun' : '↑ ↓ ✏️ 🙈 · 👆 ile her şey'}</span>
+        </span>
+        <button type="button" aria-pressed={picking} className={`min-h-[40px] rounded-full px-3 text-xs font-bold ${picking ? 'bg-accent text-accent-fg' : 'bg-raised'}`} onClick={() => setPicking(!picking)}>
+          👆 {picking ? 'Seçiliyor' : 'Seç'}
+        </button>
+        <button type="button" className="min-h-[40px] rounded-full bg-raised px-3 text-xs" onClick={onReset} aria-label="Tüm düzenlemeleri sıfırla">↺</button>
+        <button type="button" className="min-h-[40px] rounded-full bg-accent px-4 text-sm font-bold text-accent-fg" onClick={onDone}>Bitti</button>
+      </div>
+    </div>
+  );
+}
+
+/** Yazı/gizleme/stil kurallarını tüm sayfaya uygular (her zaman çalışır) */
+export function DomCustomizer({ cfg, editing }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current = startDomCustom(cfg);
+    return () => ref.current?.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    ref.current?.update(cfg);
+  }, [cfg]);
+  useEffect(() => {
+    document.documentElement.classList.toggle('bb-editing', !!editing);
+  }, [editing]);
+  return null;
+}
+
+function TextRow({ orig, label, cfg, setText }) {
+  return (
+    <label className="grid gap-0.5">
+      <span className="text-xs text-muted">{label}: <b className="text-fg" data-noedit-text>{orig}</b></span>
+      <input className="input min-h-[40px] py-1" defaultValue={cfg.texts?.[orig] || ''} placeholder="Yeni yazı (boş = orijinal)" onChange={(e) => setText(orig, e.target.value)} aria-label="Yeni yazı" />
+    </label>
+  );
+}
+
+const SIZES = [['', 'Normal'], ['0.85', 'Küçük'], ['1.15', 'Büyük'], ['1.35', 'Çok büyük']];
+
+/** Seçim modu: dokunulan yazıyı değiştir; düğme/kart/bölümü gizle, rengini ve boyutunu değiştir */
+export function PickLayer({ cfg, setCfg }) {
+  const [sel, setSel] = useState(null); // { text, placeholder, boxes:[{sig, kind}] , pick }
+  const selEl = useRef([]);
+  useEffect(() => {
+    document.documentElement.classList.add('bb-picking');
+    const block = (e) => {
+      if (e.target.closest?.('[data-noedit]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const onClick = (e) => {
+      if (e.target.closest?.('[data-noedit]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const c = candidatesAt(e.target);
+      selEl.current.forEach((el) => el.removeAttribute('data-bb-sel'));
+      selEl.current = c.boxes;
+      const boxes = c.boxes.map((el) => ({ sig: sigOf(el), kind: kindOf(el) }));
+      if (c.boxes[0]) c.boxes[0].setAttribute('data-bb-sel', '');
+      setSel({ texts: c.texts, placeholder: c.placeholder, boxes, pick: 0 });
+    };
+    const evs = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick', 'submit'];
+    evs.forEach((t) => document.addEventListener(t, block, { capture: true, passive: false }));
+    document.addEventListener('click', onClick, true);
+    return () => {
+      document.documentElement.classList.remove('bb-picking');
+      evs.forEach((t) => document.removeEventListener(t, block, { capture: true }));
+      document.removeEventListener('click', onClick, true);
+      selEl.current.forEach((el) => el.removeAttribute('data-bb-sel'));
+    };
+  }, []);
+  if (!sel) return null;
+  const choose = (i) => {
+    selEl.current.forEach((el) => el.removeAttribute('data-bb-sel'));
+    selEl.current[i]?.setAttribute('data-bb-sel', '');
+    setSel({ ...sel, pick: i });
+  };
+  const setText = (orig, v) =>
+    setCfg((c) => {
+      const t = { ...c.texts };
+      if (v) t[orig] = v;
+      else delete t[orig];
+      return { ...c, texts: t };
+    });
+  const box = sel.boxes[sel.pick];
+  const hidden = box && (cfg.hides || []).includes(box.sig);
+  const st = (box && cfg.styles?.[box.sig]) || {};
+  const setStyle = (k, v) =>
+    setCfg((c) => {
+      const cur = { ...(c.styles?.[box.sig] || {}) };
+      if (v) cur[k] = v;
+      else delete cur[k];
+      const styles = { ...c.styles };
+      if (Object.keys(cur).length) styles[box.sig] = cur;
+      else delete styles[box.sig];
+      return { ...c, styles };
+    });
+  const toggleHide = () =>
+    setCfg((c) => ({ ...c, hides: hidden ? (c.hides || []).filter((x) => x !== box.sig) : [...(c.hides || []), box.sig] }));
+  const close = () => {
+    selEl.current.forEach((el) => el.removeAttribute('data-bb-sel'));
+    setSel(null);
+  };
+  return (
+    <div data-noedit className="fixed inset-x-0 bottom-0 z-[61] max-h-[60vh] overflow-y-auto rounded-t-3xl border-t-2 border-accent bg-surface p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl">
+      <div className="mx-auto grid max-w-3xl gap-2">
+        <div className="flex items-center justify-between">
+          <b className="text-sm">👆 Seçilen öğe</b>
+          <button type="button" className="min-h-[36px] rounded-lg bg-raised px-3 text-sm" onClick={close}>Kapat</button>
+        </div>
+        {sel.texts.map((tx) => <TextRow key={`t-${tx}`} orig={tx} label="Yazı" cfg={cfg} setText={setText} />)}
+        {sel.placeholder && <TextRow key={`p-${sel.placeholder}`} orig={sel.placeholder} label="İpucu yazısı" cfg={cfg} setText={setText} />}
+        {sel.boxes.length > 0 && (
+          <>
+            <div className="flex flex-wrap gap-1">
+              {sel.boxes.map((b, i) => (
+                <button key={i} type="button" className={`min-h-[36px] rounded-lg px-2 text-xs font-bold ${i === sel.pick ? 'bg-accent text-accent-fg' : 'bg-raised'}`} onClick={() => choose(i)}>
+                  {KIND_NAMES[b.kind] || b.kind}
+                </button>
+              ))}
+            </div>
+            <div className="truncate text-xs text-muted">{box.sig.split('|').slice(1).join('|') || '—'}</div>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" className={`min-h-[44px] rounded-xl text-sm font-bold ${hidden ? 'bg-accent text-accent-fg' : 'bg-raised'}`} onClick={toggleHide}>
+                {hidden ? '👁 Göster' : '🙈 Gizle'}
+              </button>
+              <select className="input min-h-[44px] py-1 text-sm" value={st.size || ''} onChange={(e) => setStyle('size', e.target.value)} aria-label="Boyut">
+                {SIZES.map(([v, l]) => <option key={v} value={v}>{`Boyut: ${l}`}</option>)}
+              </select>
+              {[['color', 'Yazı rengi'], ['bg', 'Arka plan']].map(([k, l]) => (
+                <div key={k} className="flex items-center gap-2 rounded-xl bg-raised px-2">
+                  <label className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg border-2 border-line" style={{ background: st[k] || 'transparent' }}>
+                    <input type="color" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" value={st[k] || '#888888'} onChange={(e) => setStyle(k, e.target.value)} aria-label={l} />
+                  </label>
+                  <span className="flex-1 text-xs">{l}</span>
+                  {st[k] && <button type="button" className="text-xs text-muted" onClick={() => setStyle(k, '')} aria-label={`${l} sıfırla`}>↺</button>}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        {!sel.texts.length && !sel.placeholder && !sel.boxes.length && <p className="text-sm text-muted">Bu nokta düzenlenemiyor – bir yazıya, düğmeye ya da karta dokunun.</p>}
+      </div>
     </div>
   );
 }
