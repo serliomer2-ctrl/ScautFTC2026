@@ -43,6 +43,7 @@ import { DEFAULT_SCORING, PROXY_URL, SHOW_SYNC_SETTINGS, SYNC_INTERVAL_MS } from
 import { emptyRecord, migrate, validate } from './schema.js';
 import { teamStats } from './lib/analytics.js';
 import { isPractice } from './lib/matchKind.js';
+import { FtcTeamHistory, ScoutVsReal } from './components/FtcScoutInfo.jsx';
 import { encodeRecord, roomRecords } from './lib/rooms.js';
 import { enqueue, loadLastSync, loadQueue, loadSession, loadToken, saveSession, subscribe, syncNow } from './lib/store.js';
 import {
@@ -1053,12 +1054,14 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
         {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && (
           <TeamProfileCard t={stats.find((t) => t.num === selectedTeam)} pit={pitByTeam[selectedTeam]} onToggleAlert={togglePitAlert} scoring={prefs.scoring} />
         )}
+        {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && <FtcTeamHistory num={selectedTeam} />}
         {tab === 'teams' && !selectedTeam && (
-          <div className="mb-3 grid grid-cols-3 gap-1 rounded-2xl bg-surface p-1">
+          <div className="mb-3 grid grid-cols-4 gap-1 rounded-2xl bg-surface p-1">
             {[
               ['list', '☰ Liste'],
               ['grid', '▦ Galeri'],
               ['heat', '🔥 Isı'],
+              ['real', '📡 Gerçek'],
             ].map(([k, l]) => (
               <button key={k} onClick={() => setTeamsView(k)} className={`min-h-[44px] rounded-xl text-sm font-bold ${teamsView === k ? 'bg-accent text-accent-fg' : 'text-muted'}`}>
                 {l}
@@ -1066,7 +1069,9 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
             ))}
           </div>
         )}
-        {tab === 'teams' && !selectedTeam && teamsView === 'heat' ? (
+        {tab === 'teams' && !selectedTeam && teamsView === 'real' ? (
+          <ScoutVsReal stats={stats} scoring={prefs.scoring} onOpen={setSelectedTeam} />
+        ) : tab === 'teams' && !selectedTeam && teamsView === 'heat' ? (
           <HeatMap records={records} />
         ) : tab === 'teams' && !selectedTeam && teamsView === 'grid' ? (
           <Gallery stats={stats} pitRecords={pitRecords} scoring={prefs.scoring} onOpen={setSelectedTeam} />

@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
-import { cachedEvent, LAST_EVENT_KEY, lastEventPref, loadEvent } from '../lib/ftcscout.js';
+import React, { useEffect, useMemo, useState } from 'react';
+import { cachedEvent, cachedTeamSeason, LAST_EVENT_KEY, lastEventPref, loadEvent, loadTeamSeason } from '../lib/ftcscout.js';
+import { matchPoints } from '../lib/analytics.js';
 
 /**
  * İttifak seçiminde FTCScout'un resmi etkinlik istatistikleri (sıra, G-M-B, OPR).
@@ -82,5 +83,213 @@ export function FtcEventBar({ ftc }) {
       {err && <p className="rounded-xl bg-bad/15 p-2 text-sm text-bad">{err}</p>}
       <p className="text-xs text-muted">Sıra, galibiyet-mağlubiyet-beraberlik ve OPR (takımın maç başına tahmini puan katkısı, cezasız) resmi maç sonuçlarından gelir; bizim scouting verimizle birlikte gösterilir.</p>
     </section>
+  );
+}
+
+const f1 = (v) => (v == null || !Number.isFinite(v) ? '—' : Math.round(v * 10) / 10);
+const seasonNow = () => lastEventPref().season || defaultSeason();
+
+/* ================= TAKIM SEZON GEÇMİŞİ ================= */
+export function FtcTeamHistory({ num }) {
+  const season = seasonNow();
+  const [data, setData] = useState(() => cachedTeamSeason(season, num));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  async function load() {
+    setBusy(true);
+    setErr('');
+    try {
+      setData(await loadTeamSeason(season, num));
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    const c = cachedTeamSeason(season, num);
+    setData(c);
+    setErr('');
+    // Kayıt yoksa ya da 6 saatten eskiyse kendiliğinden getir
+    const old = !c || Date.now() - Date.parse(c.fetchedAt) > 6 * 3600e3;
+    if (old && navigator.onLine) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [num, season]);
+
+  const q = data?.quick;
+  const rankTxt = (x) => (x?.rank && q?.count ? `dünya ${x.rank}./${q.count}` : '');
+  return (
+    <section className="card mb-4 grid gap-3">
+      <div className="flex items-center gap-2">
+        <h2 className="flex-1 text-base font-bold">📡 #{num} · {season} sezonu (FTCScout)</h2>
+        <button className="btn-ghost min-h-[40px] px-3 text-sm" disabled={busy} onClick={load}>{busy ? '⏳' : '↻'}</button>
+      </div>
+      {busy && !data && <p className="text-sm text-muted">FTCScout'tan alınıyor… (yoğunsa 1 dakikaya kadar sürebilir)</p>}
+      {err && <p className="rounded-xl bg-bad/15 p-2 text-sm text-bad">{err}</p>}
+      {data && (
+        <>
+          {data.info && (
+            <p className="text-sm">
+              <b>{data.info.name}</b>
+              <span className="text-muted"> · {[data.info.city, data.info.country].filter(Boolean).join(', ')}{data.info.rookieYear ? ` · çaylak yılı ${data.info.rookieYear}` : ''}</span>
+            </p>
+          )}
+          {q?.tot ? (
+            <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+              {[['Toplam OPR', q.tot], ['Otonom', q.auto], ['TeleOp', q.dc], ['Endgame', q.eg]].map(([l, x]) => (
+                <div key={l} className="rounded-xl bg-raised p-2">
+                  <div className="text-xs text-muted">{l}</div>
+                  <div className="text-xl font-extrabold tabular-nums text-accent">{f1(x?.value)}</div>
+                  <div className="text-[11px] text-muted">{rankTxt(x)}</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-muted">Bu sezon henüz resmi maç sonucu yok.</p>
+          )}
+          {data.events?.length > 0 && (
+            <div className="grid gap-1">
+              <div className="text-sm font-bold">Sezondaki etkinlikler</div>
+              {data.events.map((e) => (
+                <div key={e.code} className="grid grid-cols-[1fr_auto] gap-2 rounded-xl bg-raised p-2 text-sm">
+                  <div className="min-w-0">
+                    <b>{e.code}</b> <span className="text-muted">{e.name || ''}</span>
+                    <div className="text-xs text-muted">{e.start || ''}{e.remote ? ' · uzaktan' : ''}</div>
+                  </div>
+                  <div className="text-right text-xs">
+                    {e.played ? (
+                      <>
+                        <div className="font-bold">{e.rank ? `${e.rank}. sıra` : ''} · {e.wins}-{e.losses}-{e.ties}</div>
+                        <div className="text-muted">OPR {f1(e.opr)} · ort {f1(e.avg)}</div>
+                      </>
+                    ) : (
+                      <span className="text-muted">henüz maç yok</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="text-[11px] text-muted">Güncelleme {new Date(data.fetchedAt).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · OPR: maç başına tahmini puan katkısı (cezasız). Dünya sıralaması tüm takımların en iyi OPR'ına göre.</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+/* ================= SCOUTING vs GERÇEK ================= */
+/** Spearman sıra korelasyonu (−1…1) */
+function spearman(a, b) {
+  const n = a.length;
+  if (n < 3) return null;
+  const rank = (v) => {
+    const idx = v.map((x, i) => [x, i]).sort((p, q) => q[0] - p[0]);
+    const r = Array(n);
+    idx.forEach(([, i], k) => (r[i] = k + 1));
+    return r;
+  };
+  const ra = rank(a);
+  const rb = rank(b);
+  const d2 = ra.reduce((s, x, i) => s + (x - rb[i]) ** 2, 0);
+  return 1 - (6 * d2) / (n * (n * n - 1));
+}
+
+export function ScoutVsReal({ stats, scoring, onOpen }) {
+  const ftc = useFtcEvent();
+  const res = useMemo(() => {
+    const rows = stats.filter((t) => ftc.teams[t.num]?.opr != null).map((t) => ({ t, f: ftc.teams[t.num] }));
+    if (rows.length < 2) return { rows, n: rows.length };
+    // Bizim puan modelimiz resmi puanla aynı ölçekte değil → toplamları eşitleyecek ölçek
+    const sumOpr = rows.reduce((s, r) => s + Math.max(0, r.f.opr), 0);
+    const sumOur = rows.reduce((s, r) => s + r.t.points, 0) || 1;
+    const scale = sumOpr / sumOur;
+    const byOur = [...rows].sort((a, b) => b.t.points - a.t.points);
+    const byReal = [...rows].sort((a, b) => b.f.opr - a.f.opr);
+    const thr = Math.max(2, Math.ceil(rows.length * 0.25));
+    const out = byReal.map((r) => {
+      const ourRank = byOur.indexOf(r) + 1;
+      const realRank = byReal.indexOf(r) + 1;
+      const est = r.t.points * scale;
+      const diff = est - r.f.opr;
+      const big = Math.abs(diff) >= Math.max(8, 0.2 * Math.abs(r.f.opr));
+      const flag = realRank - ourRank >= thr && big ? 'over' : ourRank - realRank >= thr && big ? 'under' : null;
+      return { ...r, ourRank, realRank, est, diff, flag };
+    });
+    // Gözlemci eğilimi: her kaydın (ölçekli) puanı, o takımın resmi OPR'ına göre ne kadar sapıyor
+    const sc = new Map();
+    for (const r of rows)
+      for (const rec of r.t.records) {
+        const who = rec.scouter || '?';
+        const d = matchPoints(rec, scoring).total * scale - r.f.opr;
+        const x = sc.get(who) || { who, n: 0, sum: 0 };
+        x.n++;
+        x.sum += d;
+        sc.set(who, x);
+      }
+    const scouters = [...sc.values()].filter((x) => x.n >= 2).map((x) => ({ ...x, bias: x.sum / x.n })).sort((a, b) => b.bias - a.bias);
+    return { rows: out, n: rows.length, scale, rho: spearman(rows.map((r) => r.t.points), rows.map((r) => r.f.opr)), scouters };
+  }, [stats, ftc.teams, scoring]);
+
+  return (
+    <div className="grid gap-3">
+      <FtcEventBar ftc={ftc} />
+      {!ftc.hasOpr ? (
+        <div className="card text-center text-muted">Karşılaştırma için yukarıdan FTCScout etkinliğini yükleyin (resmi maç sonuçları gerekli).</div>
+      ) : res.n < 2 ? (
+        <div className="card text-center text-muted">Bu etkinlikte scouting verisi olan en az 2 takım gerekli (şu an {res.n}).</div>
+      ) : (
+        <>
+          <section className="card grid gap-2">
+            <h2 className="text-lg font-bold">📡 Scouting vs Gerçek</h2>
+            <p className="text-sm">
+              {res.n} takım karşılaştırıldı · sıralama uyumu{' '}
+              <b className={res.rho >= 0.7 ? 'text-ok' : res.rho >= 0.4 ? 'text-warn' : 'text-bad'}>
+                {res.rho == null ? '—' : `%${Math.round(Math.max(0, res.rho) * 100)}`}
+              </b>
+              {res.rho != null && <span className="text-muted"> ({res.rho >= 0.7 ? 'iyi' : res.rho >= 0.4 ? 'orta' : 'zayıf'})</span>}
+            </p>
+            <p className="text-xs text-muted">
+              Bizim puan modelimiz resmi puanla aynı ölçekte olmadığından puanlar ×{f1(res.scale)} ile ölçeklendi (“tahmin”). Bizim sıramız ile resmi OPR sırası
+              belirgin ayrışırsa takım işaretlenir: <b className="text-bad">▲ fazla</b> = biz olduğundan iyi görüyoruz, <b className="text-warn">▼ az</b> = olduğundan zayıf görüyoruz.
+            </p>
+          </section>
+          <section className="card grid gap-1 p-2">
+            <div className="grid grid-cols-[1fr_52px_52px_64px] gap-1 px-2 text-[11px] font-bold text-muted">
+              <span>Takım</span><span className="text-right">Biz</span><span className="text-right">Resmi</span><span className="text-right">Fark</span>
+            </div>
+            {res.rows.map((r) => (
+              <button
+                key={r.t.num}
+                className={`grid grid-cols-[1fr_52px_52px_64px] items-center gap-1 rounded-xl p-2 text-left text-sm ${r.flag === 'over' ? 'bg-bad/10' : r.flag === 'under' ? 'bg-warn/15' : 'bg-raised'}`}
+                onClick={() => onOpen?.(r.t.num)}
+              >
+                <span className="min-w-0 truncate">
+                  <b>#{r.t.num}</b> <span className="text-xs text-muted">{r.t.n} maç</span>
+                  {r.flag === 'over' && <b className="ml-1 text-xs text-bad">▲ fazla</b>}
+                  {r.flag === 'under' && <b className="ml-1 text-xs text-warn">▼ az</b>}
+                </span>
+                <span className="text-right tabular-nums"><b>{f1(r.est)}</b><span className="block text-[10px] text-muted">{r.ourRank}.</span></span>
+                <span className="text-right tabular-nums"><b>{f1(r.f.opr)}</b><span className="block text-[10px] text-muted">{r.realRank}.</span></span>
+                <span className={`text-right font-bold tabular-nums ${r.diff > 0 ? 'text-bad' : 'text-ok'}`}>{r.diff > 0 ? '+' : ''}{f1(r.diff)}</span>
+              </button>
+            ))}
+          </section>
+          {res.scouters?.length > 0 && (
+            <section className="card grid gap-2">
+              <h3 className="font-bold">🧑‍🔬 Gözlemci eğilimi</h3>
+              <p className="text-xs text-muted">Her gözlemcinin kayıtlarının (ölçekli) puanı, takımın resmi OPR'ından ortalama ne kadar sapıyor. Tek maçta robotlar OPR'dan farklı oynayabilir; büyük ve tutarlı sapma eğilime işaret eder.</p>
+              {res.scouters.map((x) => (
+                <div key={x.who} className="flex items-center gap-2 rounded-xl bg-raised p-2 text-sm">
+                  <span className="flex-1 truncate font-semibold">{x.who} <span className="text-xs font-normal text-muted">({x.n} kayıt)</span></span>
+                  <b className={Math.abs(x.bias) < 8 ? 'text-ok' : x.bias > 0 ? 'text-bad' : 'text-warn'}>
+                    {x.bias > 0 ? '+' : ''}{f1(x.bias)} {Math.abs(x.bias) < 8 ? 'dengeli' : x.bias > 0 ? 'fazla veriyor' : 'az veriyor'}
+                  </b>
+                </div>
+              ))}
+            </section>
+          )}
+        </>
+      )}
+    </div>
   );
 }

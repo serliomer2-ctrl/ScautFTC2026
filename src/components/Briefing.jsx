@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { labelOf } from '../schema.js';
 import { predictMatch } from '../lib/analytics.js';
-import { cachedEvent } from '../lib/ftcscout.js';
+import { ftcSummary, useFtcEvent } from './FtcScoutInfo.jsx';
 import { KIND_LABEL, pairSynergy, zoneProfile } from '../lib/synergy.js';
 import { PIT_ALERTS } from './PitScouting.jsx';
 import { f1 } from './TeamsView.jsx';
@@ -15,14 +15,17 @@ import { f1 } from './TeamsView.jsx';
 const PHASE = { autoPts: 'Otonom', telePts: 'TeleOp', endPts: 'Endgame' };
 const BAD_TAGS = { brownout: 'bağlantı koptu', tipped: 'devrildi', penalty: 'ceza aldı', noShow: 'maça çıkmadı' };
 
-function readEvent() {
-  try {
-    const last = JSON.parse(localStorage.getItem('bb2.event.last')) || {};
-    return last.code ? cachedEvent(last.season, last.code) : null;
-  } catch {
-    return null;
-  }
-}
+/** Normal dağılım kümülatifi (OPR tahmini için) */
+const phiN = (z) => 1 / (1 + Math.exp(-1.702 * z));
+const untilTxt = (iso) => {
+  if (!iso) return '';
+  const min = Math.round((Date.parse(iso) - Date.now()) / 60000);
+  if (!Number.isFinite(min)) return '';
+  if (min < -5) return `planlanan ${new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}`;
+  if (min <= 0) return 'şimdi';
+  if (min < 60) return `${min} dk sonra`;
+  return `${Math.floor(min / 60)} sa ${min % 60} dk sonra`;
+};
 
 /** Brifing için takım özeti */
 function brief(t, pit) {
@@ -79,7 +82,8 @@ function actions(ours, theirs, mine, pred, ourColor) {
 }
 
 export default function Briefing({ stats, pitByTeam, myTeam }) {
-  const ev = useMemo(readEvent, []);
+  const ftc = useFtcEvent();
+  const ev = ftc.ev;
   const mine = String(myTeam || '');
   const upcoming = (ev?.matches || []).filter((m) => !m.played);
   const myNext = upcoming.filter((m) => [...m.red.teams, ...m.blue.teams].includes(mine));
@@ -97,6 +101,15 @@ export default function Briefing({ stats, pitByTeam, myTeam }) {
   const Rs = R.map((x) => x.b?.t).filter(Boolean);
   const Bs = B.map((x) => x.b?.t).filter(Boolean);
   const pred = Rs.length && Bs.length ? predictMatch(Rs, Bs) : null;
+  // FTCScout OPR'ına göre tahmin (scouting verisi olmasa da çalışır)
+  const oprSum = (list) => {
+    const v = list.map((n) => ftc.teams[n]?.opr);
+    return v.every((x) => x != null) && v.length ? v.reduce((a, b) => a + b, 0) : null;
+  };
+  const oR = oprSum(red);
+  const oB = oprSum(blue);
+  const oprPred = oR != null && oB != null ? { red: oR, blue: oB, pRed: Math.min(0.97, Math.max(0.03, phiN((oR - oB) / Math.max(20, 0.35 * (oR + oB) / 2)))) } : null;
+  const nextMine = myNext[0];
   const acts =
     R.length || B.length
       ? ourColor
@@ -110,6 +123,7 @@ export default function Briefing({ stats, pitByTeam, myTeam }) {
         <span className="text-4xl font-black text-white">{n}</span>
         {b && <span className="text-3xl font-black text-accent">{Math.round(b.t.points)}</span>}
       </div>
+      {ftc.teams[n] && <div className="mt-1 text-base font-bold text-accent">📡 {ftcSummary(ftc.teams[n])}</div>}
       {!b ? (
         <p className="mt-2 text-lg text-white/60">Scouting verisi yok</p>
       ) : (
@@ -134,6 +148,17 @@ export default function Briefing({ stats, pitByTeam, myTeam }) {
           <div className="rounded-2xl bg-blue-alliance p-2 text-white"><div className="text-4xl font-black">{Math.round(pred.blue.mu)}</div><div className="font-bold">%{Math.round(pred.pBlue * 100)}</div></div>
         </div>
       )}
+      {oprPred && (
+        <div className="rounded-2xl bg-white/10 p-2 text-center text-white">
+          <div className="text-xs font-bold uppercase text-white/60">📡 FTCScout OPR'ına göre</div>
+          <div className="text-lg font-black">
+            <span className="text-red-300">{Math.round(oprPred.red)}</span> – <span className="text-blue-300">{Math.round(oprPred.blue)}</span>
+            <span className="ml-2 text-base font-bold">
+              {oprPred.pRed >= 0.5 ? `Kırmızı %${Math.round(oprPred.pRed * 100)}` : `Mavi %${Math.round((1 - oprPred.pRed) * 100)}`}
+            </span>
+          </div>
+        </div>
+      )}
       <div className="grid gap-2 sm:grid-cols-2">
         <div className="grid gap-2">{R.map((x) => <Card key={x.n} {...x} color="red" />)}</div>
         <div className="grid gap-2">{B.map((x) => <Card key={x.n} {...x} color="blue" />)}</div>
@@ -153,6 +178,32 @@ export default function Briefing({ stats, pitByTeam, myTeam }) {
 
   return (
     <div className="grid gap-3">
+      {ev && mine && (
+        <section className={`card grid gap-1 border-2 ${nextMine ? 'border-warn' : 'border-line'}`}>
+          <div className="flex items-center gap-2">
+            <h2 className="flex-1 text-base font-bold">⏰ Sıradaki maçımız</h2>
+            <button className="btn-ghost min-h-[40px] px-3 text-sm" disabled={ftc.busy} onClick={ftc.refresh}>{ftc.busy ? '⏳' : '↻ Program'}</button>
+          </div>
+          {nextMine ? (
+            <button className="text-left" onClick={() => setKey(nextMine.key)}>
+              <div className="text-2xl font-black">
+                {nextMine.label}{' '}
+                <span className={nextMine.red.teams.includes(mine) ? 'text-red-alliance' : 'text-blue-alliance'}>
+                  {nextMine.red.teams.includes(mine) ? 'Kırmızı' : 'Mavi'}
+                </span>
+              </div>
+              <div className="text-sm">
+                {untilTxt(nextMine.time)} · partner #{(nextMine.red.teams.includes(mine) ? nextMine.red.teams : nextMine.blue.teams).filter((t) => t !== mine).join(', #')} · rakip #
+                {(nextMine.red.teams.includes(mine) ? nextMine.blue.teams : nextMine.red.teams).join(', #')}
+              </div>
+              <div className="text-xs text-muted">Kalan maçımız: {myNext.length} · dokunun → brifinge aç</div>
+            </button>
+          ) : (
+            <p className="text-sm text-muted">{ev.matches.length ? `#${mine} için oynanmamış maç yok.` : 'Program henüz yayınlanmadı.'}</p>
+          )}
+          {ftc.err && <p className="text-xs text-bad">{ftc.err}</p>}
+        </section>
+      )}
       <section className="card grid gap-2">
         {ev ? (
           <>

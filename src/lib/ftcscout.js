@@ -185,3 +185,68 @@ export function cachedEvent(season, code) {
     return null;
   }
 }
+
+/* ---------------- takım sezon geçmişi ---------------- */
+const TEAM_KEY = (s, n) => `bb2.ftcteam.${s}.${n}`;
+export function cachedTeamSeason(season, teamNo) {
+  try {
+    return JSON.parse(localStorage.getItem(TEAM_KEY(season, String(teamNo))));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Bir takımın sezonu: bilgiler (ad, şehir, çaylak yılı), dünya geneli OPR sıralaması (quick-stats)
+ * ve sezondaki etkinlikleri (her birinde sıra, G-M-B, OPR).
+ */
+export async function loadTeamSeason(season, teamNo) {
+  const n = String(teamNo).replace(/\D/g, '');
+  const [iR, qR, eR] = await Promise.allSettled([
+    get(`/teams/${n}`, 2),
+    get(`/teams/${n}/quick-stats?season=${season}`, 2),
+    get(`/teams/${n}/events/${season}`, 2),
+  ]);
+  if ([iR, qR, eR].every((r) => r.status === 'rejected')) throw iR.reason;
+  const evs = eR.status === 'fulfilled' ? eR.value || [] : [];
+  // Etkinlik adları: önce cihazdaki kayıt, yoksa FTCScout (en fazla 8)
+  const infos = await Promise.allSettled(
+    evs.slice(0, 8).map((e) => {
+      const c = cachedEvent(season, e.eventCode);
+      return c?.name ? Promise.resolve(c) : get(`/events/${season}/${e.eventCode}`, 1);
+    }),
+  );
+  const i = iR.status === 'fulfilled' ? iR.value : null;
+  const q = qR.status === 'fulfilled' ? qR.value : null;
+  const part = (x) => (x ? { value: num(x.value), rank: x.rank ?? null } : null);
+  const data = {
+    season,
+    number: n,
+    fetchedAt: new Date().toISOString(),
+    info: i ? { name: i.name, city: i.city, country: i.country, school: i.schoolName, rookieYear: i.rookieYear } : null,
+    quick: q ? { tot: part(q.tot), auto: part(q.auto), dc: part(q.dc), eg: part(q.eg), count: q.count ?? null } : null,
+    events: evs
+      .map((e, k) => {
+        const inf = infos[k]?.status === 'fulfilled' ? infos[k].value : null;
+        const s = e.stats || {};
+        return {
+          code: e.eventCode,
+          name: inf?.name || null,
+          start: inf?.start || null,
+          remote: !!e.isRemote,
+          rank: s.rank ?? null,
+          wins: s.wins,
+          losses: s.losses,
+          ties: s.ties,
+          played: s.qualMatchesPlayed ?? null,
+          opr: num(s.opr?.totalPointsNp),
+          avg: num(s.avg?.totalPointsNp),
+        };
+      })
+      .sort((a, b) => (a.start || '9').localeCompare(b.start || '9')),
+  };
+  try {
+    localStorage.setItem(TEAM_KEY(season, n), JSON.stringify(data));
+  } catch { /* dolu */ }
+  return data;
+}

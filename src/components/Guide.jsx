@@ -105,10 +105,13 @@ const SECTIONS = [
     id: 'takimlar', t: '🏆 Takımlar (Master)', body: [
       ['Görünümler', '☰ Liste (tahmini puan sırası, arama) · ▦ Galeri (pit fotoğrafı, ceza rozetleri) · 🔥 Isı haritası.'],
       ['Takım profili', 'Fotoğraf, maç sayısı, ortalama puan ve Net Katkı; otonom/teleop/endgame dağılımı; uyarı rozetleri; telemetri (aktiflik %, ölü süre); maç maç grafik ve notlar.'],
+      ['📡 Sezon geçmişi', 'Bir takımın profilini açınca altta FTCScout kartı çıkar: takımın adı/şehri, sezondaki dünya OPR sıralaması (toplam, otonom, TeleOp, Endgame) ve katıldığı diğer turnuvalardaki sıra, G-M-B ve OPR. Turnuva başlamadan rakipleri tanımak için kullanın; 6 saatte bir kendiliğinden yenilenir.'],
+      ['📡 Gerçek', 'Takımlar → 📡 Gerçek: bizim scouting puanlarımız ile FTCScout resmi OPR’ı yan yana. Sıralama uyumu yüzdesi, olduğundan iyi (▲ fazla) ya da zayıf (▼ az) gördüğümüz takımlar ve her gözlemcinin ortalama sapması (Gözlemci eğilimi).'],
     ],
   },
   {
     id: 'strateji', t: '🧠 Strateji (Master)', body: [
+      ['⏰ Sıradaki maçımız', 'Brifing’in üstünde: program yüklüyse bizim sıradaki maçımız, kaç dakika kaldığı, rengimiz, partner ve rakipler. Dokununca brifing o maça açılır; ↻ Program ile güncellenir. Brifingde her robotun FTCScout sırası/OPR’ı ve OPR’a göre tahmini skor da görünür (scouting verisi olmasa bile).'],
       ['📣 Brifing', 'Sıradaki maç için sürücülere tam ekran özet: rakip tehlikesi, otonom başlangıçları, aksiyon maddeleri.'],
       ['📋 Picklist', 'Ağırlıklı/Net Katkı’ya göre sıralama, sürükle-bırak; Seçildi/Elendi işaretleme.'],
       ['📡 FTCScout ile ittifak seçimi', 'Picklist ve İttifak ekranının üstündeki “FTCScout verisi” kutusundan etkinlik seçin (Turnuva Programı’nda seçtiğiniz etkinlik otomatik gelir). Her takımın yanında resmi sıra, galibiyet-mağlubiyet-beraberlik ve OPR (maç başına tahmini puan katkısı; oto/TeleOp ayrı) görünür. Etkinlikteki scout edilmemiş takımlar da listeye girer. Picklist’te “📡 OPR” / “📡 Sıralama” ile sıralayabilir, İttifak’ta OPR’ı partner önerisine %30 ağırlıkla katabilirsiniz.'],
