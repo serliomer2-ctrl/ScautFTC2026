@@ -117,6 +117,7 @@ const SECTIONS = [
   {
     id: 'gorevler', t: '✅ Görevler', body: [
       ['Mentör', 'Görevler → Mentör → ➕ Görev Ata: 🎯 maç izleme (aralık + istasyon ya da Tüm robotlar), 🔧 pit, 🧠 özel. 📊 Takip’te canlı ilerleme; 4+ ardışık maçta yorgunluk uyarısı.'],
+      ['Birden çok kişiye görev', 'Kime bölümünde birden çok kişiye dokunun (ya da “Herkesi seç”). Her kişiye görevin kendi kopyası gider; herkes kendi ilerlemesini tamamlar, kartta “👥 N kişiye verildi” yazar. Maç izlemede “Robotları kişilere dağıt” ile her kişiye sırayla farklı robot (Kırmızı 1, Kırmızı 2, Mavi 1, Mavi 2) verilir; kapalıysa herkes aynı robotu izler (çift gözlem için). 👥 Ortak havuz tek başına seçilir.'],
       ['Üye', '📋 Görevlerim: Bekleyen/Devam/Tamamlanan. Kayıt girince görev kendiliğinden ilerler. 🔁 Devret veya havuzdan ✋ Üstlen.'],
       ['Rozetler', 'Keskin Göz, Pit Uzmanı, 5’te 5 Seri, Maratoncu, İlk Görev.'],
     ],

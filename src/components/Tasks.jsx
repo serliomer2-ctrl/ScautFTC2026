@@ -118,6 +118,7 @@ function TaskCard({ t, p, roster, auth, onSaveTask, goTo, pool, mentorView }) {
             <span className={`rounded-full px-2 py-0.5 font-bold ${pr.tone === 'bad' ? 'bg-bad/20 text-bad' : pr.tone === 'warn' ? 'bg-warn/20 text-warn' : 'bg-raised text-muted'}`}>{pr.label}</span>
             {due && <span className={`rounded-full px-2 py-0.5 ${due.late && !p.complete ? 'bg-bad text-white' : 'bg-raised text-muted'}`}>⏰ {due.text} · {p.complete ? (p.late ? 'geç teslim' : 'zamanında') : due.rel}</span>}
             {mentorView && <span className="rounded-full bg-raised px-2 py-0.5 text-muted">👤 {t.assignee === '*' ? 'Ortak havuz' : t.assigneeName}</span>}
+            {t.groupSize > 1 && <span className="rounded-full bg-raised px-2 py-0.5 text-muted">👥 {t.groupSize} kişiye verildi</span>}
           </div>
         </div>
         <span className="text-sm font-extrabold tabular-nums">{p.done}/{p.total}</span>
@@ -240,7 +241,9 @@ function Track({ tasks, ctx, members, roster, auth, onSaveTask, onDeleteTask }) 
 function NewTask({ roster, tasks, auth, session, onSaveTask, onDone, flash }) {
   const members = roster?.members || [];
   const [type, setType] = useState('match');
-  const [assignee, setAssignee] = useState('');
+  // Birden çok kişi seçilebilir; '*' (ortak havuz) tek başına seçilir
+  const [assignees, setAssignees] = useState([]);
+  const [spread, setSpread] = useState(false); // maç görevinde robotları kişilere sırayla dağıt
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [station, setStation] = useState('red1');
@@ -253,11 +256,26 @@ function NewTask({ roster, tasks, auth, session, onSaveTask, onDone, flash }) {
   const [ackFatigue, setAckFatigue] = useState(false);
 
   const range = type === 'match' && from ? { from: +from, to: +(to || from) } : null;
-  const load = range && assignee && assignee !== '*' ? consecutiveLoad(tasks, assignee, range) : 0;
-  const tired = load >= FATIGUE_LIMIT;
-  const who = assignee === '*' ? 'Tüm takım (ortak havuz)' : members.find((m) => m.id === assignee)?.adSoyad;
+  const pool = assignees.includes('*');
+  const nameOf = (id) => (id === '*' ? 'Tüm takım (ortak havuz)' : members.find((m) => m.id === id)?.adSoyad);
+  // Yorgunluk kontrolü seçilen her kişi için ayrı yapılır
+  const tiredList = range && !pool ? assignees.map((id) => ({ id, load: consecutiveLoad(tasks, id, range) })).filter((x) => x.load >= FATIGUE_LIMIT) : [];
+  const tired = tiredList.length > 0;
   const stationLabel = STATIONS.find((s) => s.id === station)?.label;
   const allRobots = station === 'all';
+  const canSpread = type === 'match' && !pool && assignees.length > 1 && !allRobots;
+  // Dağıtımda i. kişi: seçili istasyondan başlayarak sırayla (Kırmızı 1 → Kırmızı 2 → Mavi 1 → Mavi 2 → başa)
+  const stationFor = (i) => {
+    if (!canSpread || !spread) return station;
+    const start = Math.max(0, STATIONS.findIndex((x) => x.id === station));
+    return STATIONS[(start + i) % STATIONS.length].id;
+  };
+  const toggleWho = (id) => {
+    setAckFatigue(false);
+    if (id === '*') return setAssignees((a) => (a.includes('*') ? [] : ['*']));
+    setAssignees((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a.filter((x) => x !== '*'), id]));
+  };
+  const allSelected = members.length > 0 && members.every((m) => assignees.includes(m.id));
   const teamList = teams.split(/[\s,;]+/).map((x) => x.replace(/\D/g, '')).filter(Boolean);
   const autoTitle =
     type === 'match'
@@ -267,32 +285,44 @@ function NewTask({ roster, tasks, auth, session, onSaveTask, onDone, flash }) {
         : desc.slice(0, 80);
 
   async function create() {
-    if (!assignee) return flash('Kime atanacağını seçin', 'error');
+    if (!assignees.length) return flash('Kime atanacağını seçin', 'error');
     if (type === 'match' && (!range || range.to < range.from)) return flash('Geçerli maç aralığı girin', 'error');
     if (type === 'pit' && !teamList.length) return flash('En az bir takım numarası girin', 'error');
     if (type === 'custom' && !desc.trim()) return flash('Görev açıklaması girin', 'error');
     if (tired && !ackFatigue) return flash('Yorgunluk uyarısını onaylayın', 'error');
     const now = new Date().toISOString();
-    await onSaveTask({
-      id: `task:${crypto.randomUUID()}`,
-      kind: 'task',
-      roomId: session.roomId,
-      type,
-      title: (title || autoTitle || 'Görev').trim(),
-      assignee,
-      assigneeName: who,
-      priority,
-      due: due ? new Date(due).toISOString() : null,
-      createdBy: auth.adSoyad,
-      createdAt: now,
-      updatedAt: now,
-      match: type === 'match' ? { ...range, station: allRobots ? null : station } : null,
-      pit: type === 'pit' ? { teams: teamList, photo } : null,
-      custom: type === 'custom' ? { description: desc.trim() } : null,
-      manual: null,
-      history: [{ at: now, by: auth.adSoyad, action: 'create' }],
-    });
-    flash('Görev atandı ✓');
+    // Birden çok kişi: her kişiye kendi kopyası (ilerleme, tamamlama, devretme kişi başına çalışır);
+    // aynı atamadan geldikleri groupId ile bilinir
+    const groupId = assignees.length > 1 ? `grp:${crypto.randomUUID()}` : null;
+    for (const [i, assignee] of assignees.entries()) {
+      const st = stationFor(i);
+      const stLabel = STATIONS.find((x) => x.id === st)?.label;
+      const autoForThis =
+        type === 'match' && range && spread && canSpread
+          ? `Maç #${range.from}${range.to !== range.from ? `–#${range.to}` : ''} arası ${stLabel} robotunu izle`
+          : autoTitle;
+      await onSaveTask({
+        id: `task:${crypto.randomUUID()}`,
+        kind: 'task',
+        roomId: session.roomId,
+        type,
+        title: (title || autoForThis || 'Görev').trim(),
+        assignee,
+        assigneeName: nameOf(assignee),
+        ...(groupId ? { groupId, groupSize: assignees.length } : {}),
+        priority,
+        due: due ? new Date(due).toISOString() : null,
+        createdBy: auth.adSoyad,
+        createdAt: now,
+        updatedAt: now,
+        match: type === 'match' ? { ...range, station: allRobots ? null : st } : null,
+        pit: type === 'pit' ? { teams: teamList, photo } : null,
+        custom: type === 'custom' ? { description: desc.trim() } : null,
+        manual: null,
+        history: [{ at: now, by: auth.adSoyad, action: 'create' }],
+      });
+    }
+    flash(assignees.length > 1 ? `Görev ${assignees.length} kişiye atandı ✓` : 'Görev atandı ✓');
     onDone();
   }
 
@@ -307,16 +337,45 @@ function NewTask({ roster, tasks, auth, session, onSaveTask, onDone, flash }) {
         value={type}
         onChange={(v) => v && (setType(v), setAckFatigue(false))}
       />
-      <label className="grid gap-1 text-sm">
-        <span className="label mb-0">Kime</span>
-        <select className="input" value={assignee} onChange={(e) => (setAssignee(e.target.value), setAckFatigue(false))}>
-          <option value="">— Seçin —</option>
-          <option value="*">👥 Tüm takım (ortak havuz – ilk üstlenen yapar)</option>
-          {members.map((m) => (
-            <option key={m.id} value={m.id}>{m.adSoyad}{m.rol === 'mentor' ? ' (mentör)' : ''}</option>
-          ))}
-        </select>
-      </label>
+      <div className="grid gap-2 text-sm">
+        <div className="flex items-center gap-2">
+          <span className="label mb-0 flex-1">Kime {assignees.length > 1 && !pool ? `(${assignees.length} kişi)` : ''}</span>
+          {members.length > 1 && (
+            <button type="button" className="text-xs font-bold text-accent underline" onClick={() => (setAckFatigue(false), setAssignees(allSelected ? [] : members.map((m) => m.id)))}>
+              {allSelected ? 'Seçimi kaldır' : 'Herkesi seç'}
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Görevin atanacağı kişiler">
+          <button
+            type="button"
+            aria-pressed={pool}
+            className={`btn min-h-[44px] border-2 px-3 text-sm ${pool ? 'border-accent bg-accent text-accent-fg' : 'border-line bg-raised'}`}
+            onClick={() => toggleWho('*')}
+          >
+            👥 Ortak havuz
+          </button>
+          {members.map((m) => {
+            const on = assignees.includes(m.id);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={on}
+                className={`btn min-h-[44px] border-2 px-3 text-sm ${on ? 'border-accent bg-accent text-accent-fg' : 'border-line bg-raised'}`}
+                onClick={() => toggleWho(m.id)}
+              >
+                {on ? '✓ ' : ''}{m.adSoyad}{m.rol === 'mentor' ? ' (mentör)' : ''}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-xs text-muted">
+          {pool
+            ? 'Ortak havuz: görevi ilk üstlenen yapar.'
+            : 'Birden çok kişi seçebilirsiniz; her kişiye görevin kendi kopyası gider ve herkes kendi ilerlemesini tamamlar.'}
+        </p>
+      </div>
       {type === 'match' && (
         <>
           <div className="grid grid-cols-2 gap-2">
@@ -331,6 +390,21 @@ function NewTask({ roster, tasks, auth, session, onSaveTask, onDone, flash }) {
             tone={(v) => (v === 'all' ? 'border-accent bg-accent text-accent-fg' : v.startsWith('red') ? 'border-red-alliance bg-red-alliance text-white' : 'border-blue-alliance bg-blue-alliance text-white')}
           />
           <p className="-mt-1 text-xs text-muted">Turnuva programı yüklüyse istasyondaki takım otomatik eşleşir; değilse yalnızca maç numarası kontrol edilir.</p>
+          {canSpread && (
+            <div className="grid gap-1 rounded-2xl border-2 border-line bg-raised p-3 text-sm">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" className="h-5 w-5" checked={spread} onChange={(e) => setSpread(e.target.checked)} />
+                Robotları kişilere dağıt (her kişi farklı robotu izlesin)
+              </label>
+              {spread ? (
+                <ul className="pl-7 text-xs text-muted">
+                  {assignees.map((id, i) => <li key={id}>{nameOf(id)} → {STATIONS.find((x) => x.id === stationFor(i))?.label}</li>)}
+                </ul>
+              ) : (
+                <p className="pl-7 text-xs text-muted">Kapalıysa herkes {stationLabel} robotunu izler (çift gözlem doğrulaması için kullanışlı).</p>
+              )}
+            </div>
+          )}
         </>
       )}
       {type === 'pit' && (
@@ -355,11 +429,13 @@ function NewTask({ roster, tasks, auth, session, onSaveTask, onDone, flash }) {
 
       {tired && (
         <div className="grid gap-2 rounded-2xl border-2 border-warn bg-warn/10 p-3 text-sm">
-          <b className="text-warn">⚠ Dikkat: Bu üyeye üst üste çok fazla maç atandı ({load} maç), mola vermesi önerilir.</b>
+          <b className="text-warn">
+            ⚠ Dikkat: {tiredList.map((x) => `${nameOf(x.id)} (${x.load} maç)`).join(', ')} – üst üste çok fazla maç atandı, mola vermesi önerilir.
+          </b>
           <label className="flex items-center gap-2"><input type="checkbox" className="h-5 w-5" checked={ackFatigue} onChange={(e) => setAckFatigue(e.target.checked)} /> Biliyorum, yine de ata</label>
         </div>
       )}
-      <button className="btn-primary min-h-[56px] text-lg" onClick={create}>📤 Görevi Ata</button>
+      <button className="btn-primary min-h-[56px] text-lg" onClick={create}>📤 {assignees.length > 1 && !pool ? `Görevi ${assignees.length} Kişiye Ata` : 'Görevi Ata'}</button>
     </section>
   );
 }
