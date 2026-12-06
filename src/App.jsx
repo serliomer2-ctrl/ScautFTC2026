@@ -616,21 +616,35 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   async function resolveConsensus(g, choice) {
     const now = new Date().toISOString();
     if (choice === 'average') {
+      // Orijinal kayıtları birleşik kaydın İÇİNDE sakla → sonradan "Ayır" ile 2 kayda geri dönülebilir
+      const originals = g.records.map(({ _pending, _consensus, consensus, ...o }) => o);
       const merged = {
         ...averageRecords(g.records),
         id: crypto.randomUUID(),
         roomId: session.roomId,
         createdAt: now,
         updatedAt: now,
-        consensus: { status: 'merged', from: g.records.map((r) => r.id), by: session.scouter },
+        consensus: { status: 'merged', from: g.records.map((r) => r.id), originals, by: session.scouter, at: now },
       };
       await pushRecord(merged);
       for (const r of g.records) await pushRecord({ id: r.id, roomId: session.roomId, deleted: true, updatedAt: now });
-      flash(`#${g.team} ${g.match}: ortalama kayıt oluşturuldu`);
+      flash(`#${g.team} ${g.match}: kayıtlar birleştirildi (istenirse Ayır ile geri alınır)`);
     } else {
       for (const r of g.records) if (r.id !== choice) await pushRecord({ id: r.id, roomId: session.roomId, deleted: true, updatedAt: now });
       flash(`#${g.team} ${g.match}: seçilen kayıt tutuldu`);
     }
+    runSync();
+  }
+
+  // Birleştirmeyi geri al: saklanan 2 orijinali geri getir, birleşik kaydı kaldır (mentör / yönetici)
+  async function undoMerge(r) {
+    const originals = r.consensus?.originals;
+    if (!originals?.length) return flash('Bu birleştirme geri alınamıyor (eski sürüm – orijinaller saklı değil)', 'error');
+    if (!confirm(`#${r.match.teamNumber} – Maç ${r.match.matchNumber}: birleştirme geri alınıp ${originals.length} ayrı kayda dönülsün mü?`)) return;
+    const now = new Date().toISOString();
+    for (const o of originals) await pushRecord({ ...o, roomId: session.roomId, deleted: false, updatedAt: now });
+    await pushRecord({ id: r.id, roomId: session.roomId, deleted: true, updatedAt: now });
+    flash(`#${r.match.teamNumber} ${r.match.matchNumber}: ${originals.length} kayda ayrıldı`);
     runSync();
   }
 
@@ -921,7 +935,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
             <TextSync matchRecords={[...records, ...tasks]} pitRecords={pitRecords} session={session} onImport={importScanned} />
             {space?.kind === 'team' && <ShareToRoom auth={account} team={space} records={records} pitRecords={pitRecords} flash={flash} />}
             {role === 'scouter' && <p className="-mb-2 text-sm font-semibold text-muted">Benim maçlarım</p>}
-            <RecordList records={role === 'master' ? records : records.filter((r) => r.scouter === session.scouter)} onEdit={edit} onDelete={remove} filter={filter} setFilter={setFilter} />
+            <RecordList records={role === "master" ? records : records.filter((r) => r.scouter === session.scouter)} onEdit={edit} onDelete={remove} onUndo={undoMerge} canUndo={auth.rol === "mentor" || isAdmin(account)} filter={filter} setFilter={setFilter} />
           </div>
         )}
 

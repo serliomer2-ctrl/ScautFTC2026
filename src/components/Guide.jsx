@@ -88,6 +88,7 @@ const SECTIONS = [
     id: 'dogrulama', t: '🧪 Çift gözlem doğrulama', body: [
       ['Ne zaman', 'Aynı maçta aynı robotu iki kişi izlediyse. Yer: Master → Sync/QR → 🧪 Veri Doğrulama.'],
       ['Karar', 'Uyum %90+ ise otomatik “Doğrulanmış”. Altındaysa farklar gösterilir; ⚖ Ortalamasını Al ya da 1./2. Kaydı Seç. Karar herkese senkronize olur.'],
+      ['Birleştirmeyi geri alma', '“Ortalamasını Al” ile birleştirilen kayıt 🔗 “birleştirildi” rozetiyle görünür. Takım mentörü veya yönetici, kaydı açıp “🔗 Ayır” ile iki ayrı kayda geri dönebilir.'],
     ],
   },
   {
