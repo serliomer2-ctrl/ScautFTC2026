@@ -701,3 +701,52 @@ export async function adminTransferData(auth, fromSpace, toSpace, ids, move) {
   await syncNow();
   return sel.length;
 }
+
+/**
+ * Yönetici: tüm programın istatistikleri için her alanın kayıtlarını toplar.
+ * Anahtarı bilinen özel alanlar çözülür; çözülemeyenler yalnızca sayılır (locked).
+ */
+export async function adminCollect(auth, spaces) {
+  if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
+  try {
+    await pullOnly();
+  } catch { /* çevrimdışı: önbellek kullanılır */ }
+  const cache = loadCache();
+  const out = [];
+  for (const s of spaces) {
+    const items = cache.records[s.roomId] || [];
+    let key = null;
+    if (!isPublicRoom(s.roomId) && s.key) key = await importKey(s.key).catch(() => null);
+    const recs = [];
+    let locked = 0;
+    let bytes = 0;
+    for (const it of items) {
+      bytes += JSON.stringify(it).length;
+      if (it.deleted) continue;
+      let rec = it;
+      if (it.enc) {
+        if (!key) {
+          locked++;
+          continue;
+        }
+        try {
+          rec = await decryptJSON(key, it.enc);
+        } catch {
+          locked++;
+          continue;
+        }
+      }
+      if (rec.deleted) continue;
+      recs.push({ ...rec, _at: it.updatedAt || rec.updatedAt || rec.createdAt || null });
+    }
+    out.push({ ...s, recs, locked, bytes, items: items.length });
+  }
+  const sys = cache.records[USERS_ROOM] || [];
+  return {
+    spaces: out,
+    totalBytes: JSON.stringify(cache).length,
+    rooms: Object.keys(cache.rooms || {}).length,
+    deletedRooms: Object.keys(cache.deletedRooms || {}).length,
+    messages: sys.filter((x) => x.kind === 'msg' && !x.deleted).length,
+  };
+}

@@ -4,6 +4,7 @@ import {
   adminTransferData, deleteMessage, deleteUser, listAccounts, listSentMessages,
   readSpaceData, sendAdminMessage, setBanned,
 } from '../lib/tenancy.js';
+import AdminStats from './AdminStats.jsx';
 
 /**
  * Yönetici paneli (yalnızca "admin"): istatistik · hesaplar (ad, şifre, sıfırlama, engelleme, silme) ·
@@ -191,12 +192,13 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
       {msg && <p className="rounded-xl bg-ok/15 p-3 text-sm font-semibold text-ok">{msg}</p>}
       {err && <p className="rounded-xl bg-bad/15 p-3 text-sm font-semibold text-bad">{err}</p>}
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {[['accounts', `👤 Hesaplar`], ['spaces', `🏠 Alanlar`], ['transfer', `🔁 Taşı`], ['messages', `📣 Mesaj`]].map(([k, l]) => (
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+        {[['stats', `📊 İstatistik`], ['accounts', `👤 Hesaplar`], ['spaces', `🏠 Alanlar`], ['transfer', `🔁 Taşı`], ['messages', `📣 Mesaj`]].map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={`btn min-h-[48px] border-2 text-sm ${tab === k ? 'border-accent bg-accent text-accent-fg' : 'border-line bg-raised'}`}>{l}</button>
         ))}
       </div>
 
+      {tab === 'stats' && rows && <AdminStats auth={auth} rows={rows} spaces={spaces} />}
       {(tab === 'accounts' || tab === 'spaces') && <input id="admin-q" className="input" placeholder="Ad, kullanıcı adı veya takım ara" value={q} onChange={(e) => setQ(e.target.value)} />}
 
       {tab === 'accounts' && (
