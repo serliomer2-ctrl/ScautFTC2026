@@ -114,6 +114,7 @@ async function lang(tl) {
     len += s.length + 1;
   }
   if (cur.length) batches.push(cur);
+  if (process.env.I18N_OFFLINE) batches.length = 0; // yalnızca önbellekten dosya yaz (ağ yok)
   for (const b of batches) {
     const prot = b.map(protect);
     const t = await tr(prot.map((x) => x.p), tl);
@@ -123,7 +124,8 @@ async function lang(tl) {
   }
   // hiç değişmeyen çok fazla yazı varsa dil desteklenmiyor demektir
   const same = all.filter((s) => cache[s] === s && /\p{L}{4,}/u.test(s)).length;
-  const ok = same / all.length < 0.6;
+  const have = all.filter((s) => cache[s] != null).length;
+  const ok = same / all.length < 0.6 && have / all.length > 0.9;
   // elle düzeltmeler (bağlamsız kısa kelimelerde makine çevirisi yanılabiliyor)
   const ov = OVERRIDES[tl] || {};
   const val = (s) => {
