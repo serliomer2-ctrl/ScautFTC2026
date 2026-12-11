@@ -46,7 +46,8 @@ import { isPractice } from './lib/matchKind.js';
 import { FtcTeamHistory, OfficialMatches, ScoutVsReal } from './components/FtcScoutInfo.jsx';
 import { StreamScout } from './components/StreamScout.jsx';
 import { ACCENTS, COLOR_TOKENS, DEFAULT_UI, FONTS, TEXT_SIZES, applyUi, rgbToHex } from './lib/uiPrefs.js';
-import { Arrange, Box, CustomProvider, DomCustomizer, EMPTY_CUSTOM, EditBar, PickLayer, sortByOrder } from './lib/custom.jsx';
+import { Arrange, Box, CustomProvider, DomCustomizer, EMPTY_CUSTOM, EditBar, PickLayer, sortByOrder, useUiEngine } from './lib/custom.jsx';
+import LangPicker from './components/LangPicker.jsx';
 import { sigName } from './lib/domCustom.js';
 import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
 import { LiveWatcher } from './components/LiveWatch.jsx';
@@ -120,6 +121,9 @@ export default function App() {
     if (!p.uiV) Object.assign(p, { theme: 'oled', uiV: 3 });
     return p;
   });
+  // Ekran özelleştirmeleri + seçili dil (giriş ekranı dahil her yerde)
+  const [langErr, setLangErr] = useState('');
+  useUiEngine(prefs.ui?.custom, prefs.lang || 'tr', () => setLangErr('Dil dosyası indirilemedi – internete bağlıyken tekrar deneyin.'));
   // Faz 7: serbest kayıtlı hesap + alanlar (takım / ortak oda). Eski (v1) oda oturumu yalnızca "legacy" ise kullanılır.
   const [account, setAccount] = useState(loadAuth);
   const [session, setSession] = useState(() => {
@@ -219,7 +223,19 @@ export default function App() {
     setAccount((a) => setActive(a, roomId));
   };
 
-  if (!account) return <AuthScreen onAuth={(a) => (setNotice(''), setAccount(a))} notice={notice} />;
+  const langBar = (
+    <div className="fixed right-3 top-3 z-50 w-44">
+      <LangPicker compact value={prefs.lang || 'tr'} onChange={(v) => (setLangErr(''), setPrefs((p) => ({ ...p, lang: v })))} />
+      {langErr && <p className="mt-1 rounded-lg bg-bad/90 p-2 text-xs text-white">{langErr}</p>}
+    </div>
+  );
+  if (!account)
+    return (
+      <>
+        {langBar}
+        <AuthScreen onAuth={(a) => (setNotice(''), setAccount(a))} notice={notice} />
+      </>
+    );
   if (account.mustChange) return <ChangePassword auth={account} forced onDone={setAccount} onSignOut={signOut} />;
   const inboxModal = inbox.length && overlay !== 'admin' && overlay !== 'help' && !account.mustChange
     ? <Inbox messages={inbox} onClose={() => { markMessagesSeen(inbox.map((m) => m.id)); setInbox([]); }} />
@@ -805,7 +821,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   return (
     <CustomProvider cfg={custom} setCfg={setCustom} editing={editing}>
     <div className="mx-auto min-h-screen max-w-3xl px-4 pb-44">
-      <DomCustomizer cfg={custom} editing={editing} />
+      <DomCustomizer editing={editing} />
       {editing && picking && <PickLayer cfg={custom} setCfg={setCustom} />}
       {editing && (
         <EditBar
@@ -1497,6 +1513,7 @@ function PrefsPanel({ prefs, setPrefs, onClose, onEdit, auth, account, onSignOut
         <h2 className="text-lg font-bold">⚙ Saha Ayarları</h2>
         <button className="btn-ghost min-h-[40px] px-3 text-sm" onClick={onClose}>Kapat</button>
       </div>
+      <LangPicker value={prefs.lang || 'tr'} onChange={(v) => setPrefs((p) => ({ ...p, lang: v }))} />
       <div className="grid gap-2">
         <span className="label mb-0">Tema</span>
         <div className="grid grid-cols-4 gap-2">

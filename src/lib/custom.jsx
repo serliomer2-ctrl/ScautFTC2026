@@ -1,5 +1,9 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { KIND_NAMES, candidatesAt, kindOf, sigOf, startDomCustom } from './domCustom.js';
+import { loadLang, patchDialogs } from './i18n.js';
+import { RTL, bcp } from './languages.js';
+
+let CUR_DICT = null;
 
 /**
  * Arayüz özelleştirme altyapısı (Ayarlar → 🎨 Görünüm → ✏️ Ekranları düzenle).
@@ -181,19 +185,43 @@ export function EditBar({ onDone, onReset, picking, setPicking }) {
   );
 }
 
-/** Yazı/gizleme/stil kurallarını tüm sayfaya uygular (her zaman çalışır) */
-export function DomCustomizer({ cfg, editing }) {
-  const ref = useRef(null);
+/** Yazı/gizleme/stil kurallarını ve dil çevirisini tüm sayfaya uygulayan tek motor */
+let ENGINE = null;
+const engine = () => (ENGINE ||= startDomCustom({}));
+
+/**
+ * Uygulamanın en üstünde (giriş ekranı dahil) çağrılır: ekran özelleştirmeleri + seçili dil.
+ * lang: 'tr' (asıl dil) ya da languages.js'teki bir kod.
+ */
+export function useUiEngine(cfg, lang = 'tr', onLangError) {
   useEffect(() => {
-    ref.current = startDomCustom(cfg);
-    return () => ref.current?.stop();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  useEffect(() => {
-    ref.current?.update(cfg);
+    engine().update({ ...EMPTY_CUSTOM, ...cfg });
   }, [cfg]);
   useEffect(() => {
+    let off = false;
+    const root = document.documentElement;
+    const apply = (d) => {
+      if (off) return;
+      CUR_DICT = d;
+      engine().setDict(d);
+      root.lang = d ? bcp(lang) : 'tr';
+      root.dir = d && RTL.has(lang) ? 'rtl' : 'ltr';
+    };
+    patchDialogs(() => CUR_DICT);
+    if (!lang || lang === 'tr') apply(null);
+    else loadLang(lang).then(apply, (e) => !off && onLangError?.(e));
+    return () => {
+      off = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang]);
+}
+
+/** Düzenleme modunda gizlenen öğeler soluk görünsün diye sayfaya işaret koyar */
+export function DomCustomizer({ editing }) {
+  useEffect(() => {
     document.documentElement.classList.toggle('bb-editing', !!editing);
+    return () => document.documentElement.classList.remove('bb-editing');
   }, [editing]);
   return null;
 }

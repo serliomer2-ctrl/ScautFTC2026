@@ -6,7 +6,17 @@
  * İmza = öğe türü + (aria-label ya da öğedeki ilk orijinal yazı). Kullanıcı değiştirince de imza aynı kalır.
  * React yazıyı güncellerse MutationObserver yeni orijinali alır ve değişikliği yeniden uygular.
  */
+import { translate } from './i18n.js';
+
 const ORIG = new WeakMap();
+let DICT = null; // seçili dilin çevirisi (i18n.buildDict); null = Türkçe
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+/** Kullanıcının kendi yazısı > dil çevirisi > orijinal */
+function lookup(texts, key) {
+  if (!key) return null;
+  if (has(texts, key)) return texts[key];
+  return DICT ? translate(DICT, key) : null;
+}
 const SET = new WeakMap();
 
 export const PICK_SEL = 'button,a,label,.card,section,details,summary,li,h1,h2,h3,h4,p,header,nav,table,tr,img,[role=dialog]';
@@ -44,23 +54,29 @@ export const sigName = (sig) => {
 
 function applyText(n, texts) {
   const p = n.parentElement;
-  if (!p || p.closest('script,style,textarea,[data-noedit-text]')) return;
+  if (!p || p.closest('script,style,textarea,[data-noedit-text],[translate=no]')) return;
   const orig = origText(n);
   const key = orig.trim();
   let want = orig;
-  if (key && Object.prototype.hasOwnProperty.call(texts, key)) want = orig.replace(key, texts[key]);
+  const rep = lookup(texts, key);
+  if (rep != null) want = orig.replace(key, rep);
   if (n.nodeValue !== want) n.nodeValue = want;
   SET.set(n, want);
 }
-function applyPh(el, texts) {
-  const cur = el.getAttribute('placeholder');
+const ATTRS = [['placeholder', 'bbPh'], ['title', 'bbTi']];
+function applyAttr(el, texts, name, ds) {
+  const cur = el.getAttribute(name);
   if (cur == null) return;
-  if (el.dataset.bbPhSet === undefined || cur !== el.dataset.bbPhSet) el.dataset.bbPh = cur;
-  const orig = el.dataset.bbPh;
-  const key = orig.trim();
-  const want = key && Object.prototype.hasOwnProperty.call(texts, key) ? texts[key] : orig;
-  if (cur !== want) el.setAttribute('placeholder', want);
-  el.dataset.bbPhSet = want;
+  if (el.closest('[translate=no]')) return;
+  if (el.dataset[`${ds}Set`] === undefined || cur !== el.dataset[`${ds}Set`]) el.dataset[ds] = cur;
+  const orig = el.dataset[ds];
+  const rep = lookup(texts, orig.trim());
+  const want = rep != null ? rep : orig;
+  if (cur !== want) el.setAttribute(name, want);
+  el.dataset[`${ds}Set`] = want;
+}
+function applyPh(el, texts) {
+  for (const [name, ds] of ATTRS) if (el.hasAttribute(name)) applyAttr(el, texts, name, ds);
 }
 function walk(root, texts) {
   if (root.nodeType === 3) return applyText(root, texts);
@@ -68,8 +84,8 @@ function walk(root, texts) {
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let n;
   while ((n = w.nextNode())) applyText(n, texts);
-  if (root.matches?.('input[placeholder],textarea[placeholder]')) applyPh(root, texts);
-  root.querySelectorAll?.('input[placeholder],textarea[placeholder]').forEach((el) => applyPh(el, texts));
+  if (root.matches?.('[placeholder],[title]')) applyPh(root, texts);
+  root.querySelectorAll?.('[placeholder],[title]').forEach((el) => applyPh(el, texts));
 }
 
 const STYLE_PROPS = { color: 'color', bg: 'background-color', size: 'zoom' };
@@ -111,13 +127,13 @@ export function startDomCustom(initial) {
   };
   const obs = new MutationObserver((muts) => {
     const texts = cfg.texts || {};
-    const hasTexts = Object.keys(texts).length > 0;
+    const hasTexts = Object.keys(texts).length > 0 || !!DICT;
     let structural = false;
     for (const m of muts) {
       if (m.type === 'characterData') {
         if (hasTexts || SET.has(m.target)) applyText(m.target, texts);
       } else if (m.type === 'attributes') {
-        if (hasTexts || m.target.dataset.bbPhSet !== undefined) applyPh(m.target, texts);
+        if (hasTexts || m.target.dataset.bbPhSet !== undefined || m.target.dataset.bbTiSet !== undefined) applyPh(m.target, texts);
       } else {
         structural = true;
         if (hasTexts) m.addedNodes.forEach((n) => walk(n, texts));
@@ -125,11 +141,15 @@ export function startDomCustom(initial) {
     }
     if (structural || muts.some((m) => m.type === 'characterData')) boxesSoon();
   });
-  obs.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['placeholder'] });
+  obs.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['placeholder', 'title'] });
   full();
   return {
     update(next) {
       cfg = next || {};
+      full();
+    },
+    setDict(d) {
+      DICT = d || null;
       full();
     },
     stop() {

@@ -2,3 +2,5 @@ node_modules
 dist
 worker/dist/
 public/ocr/
+scripts/i18n-cache/
+prev.log
