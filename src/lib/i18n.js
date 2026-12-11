@@ -14,12 +14,17 @@ async function getJson(u) {
 }
 
 /** Ham çeviri verisinden hızlı arama yapısı kurar */
-export function buildDict(src, data) {
+export function buildDict(src, data, fb) {
+  // fb: yedek dil (İngilizce) – bu dilde henüz çevrilmemiş yazılar Türkçe yerine İngilizce görünür
+  const pick = (k, i) => data[k][i] || fb?.[k]?.[i] || null;
   const exact = new Map();
-  src.exact.forEach((s, i) => data.e[i] && data.e[i] !== s && exact.set(s, data.e[i]));
+  src.exact.forEach((s, i) => {
+    const v = pick('e', i);
+    if (v && v !== s) exact.set(s, v);
+  });
   const pats = [];
   src.tpl.forEach((s, i) => {
-    const t = data.t[i];
+    const t = pick('t', i);
     if (!t) return;
     const parts = s.split(/⟦\d+⟧/);
     const lit = parts.reduce((a, b) => (b.length > a.length ? b : a), '');
@@ -56,13 +61,21 @@ export async function loadLang(code) {
     cached = JSON.parse(localStorage.getItem(KEY) || 'null');
   } catch { /* yok */ }
   try {
-    const [src, data] = await Promise.all([getJson(`${base()}_src.json`), getJson(`${base()}${code}.json`)]);
+    const [src, data, fb] = await Promise.all([
+      getJson(`${base()}_src.json`),
+      getJson(`${base()}${code}.json`),
+      code === 'en' ? null : getJson(`${base()}en.json`).catch(() => null),
+    ]);
     try {
-      localStorage.setItem(KEY, JSON.stringify({ code, src, data }));
-    } catch { /* yer yok: yalnızca bu oturumda */ }
-    return buildDict(src, data);
+      localStorage.setItem(KEY, JSON.stringify({ code, src, data, fb }));
+    } catch {
+      try {
+        localStorage.setItem(KEY, JSON.stringify({ code, src, data }));
+      } catch { /* yer yok: yalnızca bu oturumda */ }
+    }
+    return buildDict(src, data, fb);
   } catch (e) {
-    if (cached?.code === code) return buildDict(cached.src, cached.data);
+    if (cached?.code === code) return buildDict(cached.src, cached.data, cached.fb);
     throw e;
   }
 }

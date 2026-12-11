@@ -34,8 +34,15 @@ async function tr(lines, tl, tries = 0) {
     if (tries < 5) return (await sleep(2000 * (tries + 1)), tr(lines, tl, tries + 1));
     throw e;
   }
-  if (res.status === 429 || res.status >= 500) {
-    if (tries < 8) return (await sleep(Math.min(120000, 15000 * 2 ** tries)), tr(lines, tl, tries + 1));
+  // İstek sınırı: vazgeçme, bekleyip devam et (en çok ~3 saat)
+  const blocked = res.status === 429 || res.status >= 500 || res.redirected || !String(res.headers.get('content-type') || '').includes('json');
+  if (blocked) {
+    if (tries < 30) {
+      const wait = Math.min(600000, 30000 * 2 ** Math.min(tries, 5));
+      console.log(`… ${tl}: servis kısıtladı (${res.status}), ${Math.round(wait / 60000)} dk bekleniyor`);
+      return (await sleep(wait), tr(lines, tl, tries + 1));
+    }
+    throw new Error(`${tl}: servis sürekli kısıtlıyor`);
   }
   if (!res.ok) throw new Error(`${tl}: HTTP ${res.status}`);
   const d = await res.json();
