@@ -28,6 +28,7 @@ async function tr(lines, tl, tries = 0) {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
       body,
+      signal: AbortSignal.timeout(30000),
     });
   } catch (e) {
     if (tries < 5) return (await sleep(2000 * (tries + 1)), tr(lines, tl, tries + 1));
