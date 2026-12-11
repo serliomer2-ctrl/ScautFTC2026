@@ -190,6 +190,7 @@ export default function Guide({ onClose }) {
         </div>
         <button className="btn-ghost min-h-[44px] px-3 text-sm" onClick={onClose}>Kapat</button>
       </div>
+      <a className="btn-primary min-h-[52px] w-full" href="./kilavuz.html" target="_blank" rel="noopener">🎞 Sunum kılavuzunu aç (slayt slayt, her dilde)</a>
       <input className="input" placeholder="Ara (ör. QR, picklist, pit)" value={q} onChange={(e) => setQ(e.target.value)} />
       {!v && (
         <div className="flex flex-wrap gap-2">

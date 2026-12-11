@@ -1,7 +1,7 @@
 /** Renkler CSS değişkenlerinden gelir; tema (dark/light/field) data-theme ile değişir. */
 const v = (name) => `rgb(var(--${name}) / <alpha-value>)`;
 export default {
-  content: ['./index.html', './src/**/*.{js,jsx}'],
+  content: ['./index.html', './kilavuz.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
       colors: {

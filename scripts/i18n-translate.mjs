@@ -39,11 +39,20 @@ async function tr(lines, tl, tries = 0) {
   }
   if (!res.ok) throw new Error(`${tl}: HTTP ${res.status}`);
   const d = await res.json();
-  const text = (d[0] || []).map((x) => x[0] || '').join('');
-  const out = text.split('\n');
-  if (out.length !== lines.length) {
+  // Her parçanın orijinal metnindeki satır sonlarını sayarak çeviriyi doğru satıra yerleştir
+  // (çeviri metnindeki satır sonlarına güvenmek, satırlar birleşince kaymaya yol açar)
+  const out = lines.map(() => '');
+  let line = 0;
+  for (const seg of d[0] || []) {
+    if (line >= lines.length) break;
+    out[line] += String(seg[0] || '').replace(/\n/g, ' ');
+    line += (String(seg[1] || '').match(/\n/g) || []).length;
+  }
+  const covered = line >= lines.length - 1;
+  for (let k = 0; k < out.length; k++) out[k] = out[k].trim();
+  if (!covered || out.some((x, k) => !x && lines[k].trim())) {
     // satırlar birleşti/bölündü → ikiye ayırıp tekrar
-    if (lines.length === 1) return [text.replace(/\n/g, ' ')];
+    if (lines.length === 1) return [out[0] || null];
     const h = Math.ceil(lines.length / 2);
     return [...(await tr(lines.slice(0, h), tl)), ...(await tr(lines.slice(h), tl))];
   }

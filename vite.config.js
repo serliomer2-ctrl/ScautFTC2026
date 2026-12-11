@@ -14,6 +14,8 @@ const obf = token ? Buffer.from([...token].reverse().join('')).toString('base64'
 export default defineConfig({
   plugins: [react()],
   base: './',
+  // İkinci sayfa: slayt slayt kullanım kılavuzu (kilavuz.html)
+  build: { rollupOptions: { input: { main: 'index.html', kilavuz: 'kilavuz.html' } } },
   define: {
     __SCOUT_TOKEN__: JSON.stringify(obf),
     __DATA_REPO__: JSON.stringify({

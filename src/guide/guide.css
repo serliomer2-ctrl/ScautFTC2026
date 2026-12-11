@@ -1,0 +1,17 @@
+html, body { height: 100%; }
+#guide { min-height: 100dvh; display: flex; flex-direction: column; }
+.slide { width: 100%; animation: slide-in 0.35s ease both; }
+@keyframes slide-in {
+  from { opacity: 0; transform: translateX(calc(var(--dir, 1) * 28px)); }
+  to { opacity: 1; transform: none; }
+}
+[data-motion='reduce'] .slide { animation: none; }
+@media (prefers-reduced-motion: reduce) { .slide { animation: none; } }
+@media (max-width: 767px) { .phone { transform: scale(0.72); transform-origin: top center; margin-bottom: -112px; } }
+.print-only { display: none; }
+@media print {
+  #guide > header, #guide > main, #guide > footer { display: none !important; }
+  .print-only { display: block !important; }
+  .print-only .slide { page-break-after: always; break-after: page; padding: 24px; animation: none; min-height: 90vh; }
+  .phone { box-shadow: none !important; }
+}

@@ -1540,7 +1540,10 @@ function PrefsPanel({ prefs, setPrefs, onClose, onEdit, auth, account, onSignOut
         </div>
       )}
       {onOverlay && (
-        <button className="btn min-h-[48px] w-full border-2 border-line bg-raised text-sm" onClick={() => onOverlay('help')}>📖 Kullanım Kılavuzu</button>
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn min-h-[48px] border-2 border-line bg-raised text-sm" onClick={() => onOverlay('help')}>📖 Kullanım Kılavuzu</button>
+          <a className="btn min-h-[48px] border-2 border-line bg-raised text-sm" href="./kilavuz.html" target="_blank" rel="noopener">🎞 Sunum kılavuzu</a>
+        </div>
       )}
       {account && onOverlay && (
         <div className="grid grid-cols-2 gap-2">

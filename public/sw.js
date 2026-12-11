@@ -6,7 +6,7 @@
  * - Başka sitelere giden istekler (GitHub API, FTCScout, Worker) HİÇ önbelleğe alınmaz;
  *   veri senkronizasyonu uygulamanın kendi kuyruğunda yönetilir.
  */
-const SHELL = 'bb-shell-v35';
+const SHELL = 'bb-shell-v36';
 // Modül dosyaları Origin başlığıyla istenir; önbellekteki kopya başlıksız kaydedilmiş olabilir → Vary'yi yok say
 const MATCH = { ignoreVary: true, ignoreSearch: true };
 const STATIC = ['./manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './logo.webp', './field.png'];
@@ -72,13 +72,19 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     event.respondWith(
       (async () => {
+        // Uygulama dışındaki sayfalar (ör. kilavuz.html) kendi adresiyle saklanır, uygulama kabuğunun yerine geçmez
+        const scope = new URL('./', self.registration.scope).href;
+        const isShell = url.href.split(/[?#]/)[0] === scope || url.pathname.endsWith('/index.html');
         try {
           const res = await fetch(req);
-          if (res.ok) event.waitUntil(cacheShell(res.clone()));
+          if (res.ok) {
+            const copy = res.clone();
+            event.waitUntil(isShell ? cacheShell(copy) : caches.open(SHELL).then((c) => c.put(url.href.split(/[?#]/)[0], copy)));
+          }
           return res;
         } catch {
           const cache = await caches.open(SHELL);
-          return (await cache.match(new URL('./', self.registration.scope).href, MATCH)) || Response.error();
+          return (!isShell && (await cache.match(url.href.split(/[?#]/)[0], MATCH))) || (await cache.match(scope, MATCH)) || Response.error();
         }
       })(),
     );
