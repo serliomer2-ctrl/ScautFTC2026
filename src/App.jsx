@@ -48,6 +48,7 @@ import { StreamScout } from './components/StreamScout.jsx';
 import { ACCENTS, COLOR_TOKENS, DEFAULT_UI, FONTS, TEXT_SIZES, applyUi, rgbToHex } from './lib/uiPrefs.js';
 import { Arrange, Box, CustomProvider, DomCustomizer, EMPTY_CUSTOM, EditBar, PickLayer, sortByOrder, useUiEngine } from './lib/custom.jsx';
 import LangPicker from './components/LangPicker.jsx';
+import FtcLive from './components/FtcLive.jsx';
 import { AnnouncementBanner, Announcements, Batteries, Checklists, Debriefs, IssueLog, JudgePrep, StrategyBoard, openCritical } from './components/TeamTools.jsx';
 import { sigName } from './lib/domCustom.js';
 import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
@@ -1192,6 +1193,19 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
           <Report stats={stats} rawRecords={records} pitRecords={pitRecords} groups={consensus.groups} scoring={prefs.scoring} myTeam={prefs.myTeam} session={session} team={myTeam ? { number: myTeam.teamNumber, name: myTeam.teamName } : null} />
         )}
 
+        {tab === 'stream' && (
+          <div className="mb-3">
+            <FtcLive
+              streamRecs={streamRecs}
+              flash={flash}
+              myTeam={prefs.myTeam}
+              onPush={async (r) => {
+                await pushRecord({ ...r, roomId: session.roomId }, { silent: true });
+                runSync();
+              }}
+            />
+          </div>
+        )}
         {tab === 'stream' && (
           <StreamScout
             streamRecs={streamRecs}

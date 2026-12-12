@@ -158,6 +158,7 @@ export const SLIDES = [
       'Yakalamayı başlatın ve skor bandındaki alanları bir kez işaretleyin.',
       'Uygulama skorları cihazda okur; maç bitince sonucu kaydeder.',
       'Sonuçlar takım profillerinde “📺 yayından” olarak görünür.',
+      '📡 FTCScout canlı: resmi skorlar, sıradaki maç ve yayın okumasının resmi sonuçla karşılaştırılması.',
     ],
     tip: 'Okuma tamamen telefonda yapılır, görüntü hiçbir yere gönderilmez.',
     mock: 'stream',
