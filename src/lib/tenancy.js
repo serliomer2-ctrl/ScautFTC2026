@@ -518,7 +518,7 @@ export function adminListSpaces(auth, accounts) {
       name: meta.name || id,
       kind: isPub ? 'public' : id.startsWith('prv:room-') ? 'shared' : 'team',
       createdBy: meta.createdBy || null,
-      count: (cache.records[id] || []).filter((r) => !r.deleted && !/^(member:|part:|task:|note:|act:|board:|bat:|check:)/.test(r.id)).length,
+      count: (cache.records[id] || []).filter((r) => !r.deleted && !/^(member:|part:|task:|note:|act:|board:|bat:|check:|issue:|deb:)/.test(r.id)).length,
       key: keyOf.get(id) || null,
       people: peopleOf.get(id) || [],
     });

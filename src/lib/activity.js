@@ -36,6 +36,8 @@ export function describe(prev, next) {
     if (prev.kind === 'pit') return `#${prev.team?.number ?? '?'} pit kaydını sildi`;
     if (prev.kind === 'task') return `“${prev.title || 'Görev'}” görevini sildi`;
     if (prev.kind === 'note') return 'bir notu sildi';
+    if (prev.kind === 'issue') return `“${prev.title || 'Arıza'}” arıza kaydını sildi`;
+    if (prev.kind === 'debrief') return `${prev.matchNo || ''} değerlendirmesini sildi`;
     if (prev.kind === 'board') return `“${prev.title || 'Taktik'}” tahtasını sildi`;
     if (prev.kind === 'battery') return `${prev.name || 'bir'} bataryasını sildi`;
     if (prev.kind === 'check') return `“${prev.title || 'Liste'}” listesini sildi`;
@@ -55,6 +57,12 @@ export function describe(prev, next) {
     return `${t} görevini güncelledi`;
   }
   if (kind === 'note') return prev ? 'bir notu güncelledi' : 'not ekledi';
+  if (kind === 'issue') {
+    if (!prev) return `🔧 arıza bildirdi: “${next.title}”`;
+    if (prev.status !== next.status) return next.status === 'fixed' ? `“${next.title}” arızasını çözdü ✅` : next.status === 'fixing' ? `“${next.title}” arızasını üstlendi` : `“${next.title}” arızasını yeniden açtı`;
+    return null;
+  }
+  if (kind === 'debrief') return prev ? null : `${next.matchNo} maç değerlendirmesini ekledi`;
   if (kind === 'board') return `“${next.title || 'Taktik'}” taktik tahtasını ${prev ? 'güncelledi' : 'paylaştı'}`;
   if (kind === 'battery') {
     const ev = { used: 'maçta kullandı', charging: 'şarja taktı', charged: 'doldu olarak işaretledi', retired: 'kullanım dışı bıraktı' }[next.status];

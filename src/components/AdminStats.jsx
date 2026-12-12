@@ -19,7 +19,7 @@ const fmtDay = (iso) => {
   }
 };
 const kindOf = (r) => (r.kind ? r.kind : r.match ? 'match' : 'other');
-const KIND_NAMES = { match: 'Maç kaydı', pit: 'Pit kaydı', task: 'Görev', stream: 'Yayın sonucu', activity: 'Etkinlik bildirimi', member: 'Üyelik', participant: 'Katılımcı', note: 'Not', color: 'Renk', board: 'Taktik tahtası', battery: 'Batarya', check: 'Kontrol listesi', other: 'Diğer' };
+const KIND_NAMES = { match: 'Maç kaydı', pit: 'Pit kaydı', task: 'Görev', stream: 'Yayın sonucu', activity: 'Etkinlik bildirimi', member: 'Üyelik', participant: 'Katılımcı', note: 'Not', color: 'Renk', board: 'Taktik tahtası', battery: 'Batarya', check: 'Kontrol listesi', issue: 'Arıza', debrief: 'Maç değerlendirmesi', other: 'Diğer' };
 
 export default function AdminStats({ auth, rows, spaces }) {
   const [data, setData] = useState(null);

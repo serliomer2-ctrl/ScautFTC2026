@@ -135,6 +135,8 @@ const SECTIONS = [
     id: 'ekip', t: '🛠 Ekip', body: [
       ['🎨 Taktik tahtası', 'Ekip → 🎨 Tahta: saha resmi üstüne ✏️ kalem ya da ➜ ok ile rota çizin, 🤖 Taşı ile K1/K2/M1/M2 robot simgelerini yerleştirin, 🧽 ile çizgi silin. Başlık, maç ve plan notu yazıp “Kaydet ve paylaş”a basın: tüm ekip görür. Kayıtlı tahtalar listesinden açıp güncelleyebilirsiniz.'],
       ['🔋 Batarya', 'Ekip → 🔋 Batarya: bataryaları ekleyin (B1, B2…). Durum akışı: 🔋 Dolu → 🤖 Maçta kullanıldı → 🔌 Şarja takıldı → ⚡ Şarj oldu. Uygulama sıradaki maç için en uzun süredir dolu bekleyen bataryayı önerir; voltaj 12,8 V altındaysa uyarır. Her bataryanın maç sayısı ve geçmişi tutulur.'],
+      ['🔧 Arıza günlüğü', 'Ekip → 🔧 Arıza: robotta bulunan sorunu parça (şasi, intake, kol…), önem (hafif/orta/ciddi) ve görüldüğü maçla kaydedin. “🔧 Üstleniyorum” ile tamire başlayan, “✅ Çözüldü” ile kapatan görünür. Açık ciddi arıza sayısı alt menüdeki 🛠 Ekip sekmesinde kırmızı rozetle gösterilir; en çok sorun çıkaran parçalar listenin üstünde yazar.'],
+      ['📒 Maç sonrası değerlendirme', 'Ekip → 📒 Değerl.: kendi maçımızdan sonra sonuç, skorlar, otonomun çalışıp çalışmadığı, aldığımız ceza, sürüş hissi ve “iyi giden / düzeltilecek” notları. Üstte galibiyet-mağlubiyet, ortalama ve en yüksek skor, otonom başarı yüzdesi, maç başı ceza ve skor grafiği çıkar.'],
       ['✅ Kontrol listesi', 'Ekip → ✅ Liste: hazır şablonlar (maç öncesi, maç sonrası, turnuva çantası) ya da boş liste. Maddeleri işaretleyen kişi ve zaman görünür; her maçtan önce ↺ Sıfırla. İki kişi aynı anda işaretlerse son kaydeden geçerli olur.'],
     ],
   },

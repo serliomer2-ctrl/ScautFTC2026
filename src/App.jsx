@@ -48,7 +48,7 @@ import { StreamScout } from './components/StreamScout.jsx';
 import { ACCENTS, COLOR_TOKENS, DEFAULT_UI, FONTS, TEXT_SIZES, applyUi, rgbToHex } from './lib/uiPrefs.js';
 import { Arrange, Box, CustomProvider, DomCustomizer, EMPTY_CUSTOM, EditBar, PickLayer, sortByOrder, useUiEngine } from './lib/custom.jsx';
 import LangPicker from './components/LangPicker.jsx';
-import { Batteries, Checklists, StrategyBoard } from './components/TeamTools.jsx';
+import { Batteries, Checklists, Debriefs, IssueLog, StrategyBoard, openCritical } from './components/TeamTools.jsx';
 import { sigName } from './lib/domCustom.js';
 import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
 import { LiveWatcher } from './components/LiveWatch.jsx';
@@ -73,7 +73,7 @@ const MAIN = [
   { id: 'scout', icon: '📝', label: 'Scout', subs: [['match', '⚡ Maç'], ['form', '📝 Detaylı'], ['pit', '🔧 Pit']] },
   { id: 'tasks', icon: '✅', label: 'Görevler', subs: [['tasks', 'Görevler']] },
   { id: 'sync', icon: '📡', label: 'Sync / QR', subs: [['list', 'Sync']] },
-  { id: 'crew', icon: '🛠', label: 'Ekip', subs: [['board', '🎨 Tahta'], ['battery', '🔋 Batarya'], ['checks', '✅ Liste']] },
+  { id: 'crew', icon: '🛠', label: 'Ekip', subs: [['board', '🎨 Tahta'], ['battery', '🔋 Batarya'], ['checks', '✅ Liste'], ['issues', '🔧 Arıza'], ['debrief', '📒 Değerl.']] },
   { id: 'teams', icon: '🏆', label: 'Takımlar', subs: [['teams', 'Takımlar']], master: true },
   { id: 'strategy', icon: '🧠', label: 'Strateji', subs: [['brief', '📣 Brifing'], ['picklist', '📋 Liste'], ['alliance', '🤝 İttifak'], ['draft', '🎯 Seçim'], ['predict', '🎲 Simül.'], ['report', '📄 Rapor'], ['stream', '📺 Yayın']], master: true },
 ];
@@ -344,6 +344,9 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   const boards = useMemo(() => allRecords.filter((r) => r.kind === 'board'), [allRecords]);
   const batteries = useMemo(() => allRecords.filter((r) => r.kind === 'battery'), [allRecords]);
   const checklists = useMemo(() => allRecords.filter((r) => r.kind === 'check'), [allRecords]);
+  const issues = useMemo(() => allRecords.filter((r) => r.kind === 'issue'), [allRecords]);
+  const debriefs = useMemo(() => allRecords.filter((r) => r.kind === 'debrief'), [allRecords]);
+  const critical = openCritical(issues);
   const pitRecords = useMemo(() => allRecords.filter((r) => r.kind === 'pit'), [allRecords]);
   const streamRecs = useMemo(() => allRecords.filter((r) => r.kind === 'stream' && !r.deleted), [allRecords]);
   const pitByTeam = useMemo(() => Object.fromEntries(pitRecords.map((r) => [String(r.team?.number), r])), [pitRecords]);
@@ -1077,6 +1080,8 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
         {tab === 'board' && <StrategyBoard boards={boards} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} flash={flash} />}
         {tab === 'battery' && <Batteries batteries={batteries} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} flash={flash} />}
         {tab === 'checks' && <Checklists lists={checklists} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} />}
+        {tab === 'issues' && <IssueLog issues={issues} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} />}
+        {tab === 'debrief' && <Debriefs items={debriefs} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} />}
 
         {tab === 'pit' && (
           <PitScouting
@@ -1274,6 +1279,9 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
             >
               <span className="relative text-2xl leading-none">
                 {navIcon(custom, t)}
+                {t.id === 'crew' && critical > 0 && (
+                  <span className="absolute -right-3 -top-1 min-w-[18px] rounded-full bg-bad px-1 text-[10px] font-black leading-[18px] text-white" title="Açık ciddi arıza">{critical}</span>
+                )}
                 {t.id === 'tasks' && myOpenTasks > 0 && (
                   <span className="absolute -right-3 -top-1 min-w-[18px] rounded-full bg-bad px-1 text-[10px] font-black leading-[18px] text-white">{myOpenTasks}</span>
                 )}

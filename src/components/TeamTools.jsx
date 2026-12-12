@@ -542,3 +542,243 @@ export function Checklists({ lists, onSave, onDelete, by }) {
     </div>
   );
 }
+
+/* ============================ 🔧 ARIZA GÜNLÜĞÜ ============================ */
+export const PARTS = ['Şasi', 'Intake', 'Kol / Lift', 'Atıcı', 'Elektronik', 'Yazılım', 'Diğer'];
+const SEV = {
+  high: { l: 'Ciddi', tone: 'bg-bad text-white' },
+  mid: { l: 'Orta', tone: 'bg-warn text-black' },
+  low: { l: 'Hafif', tone: 'bg-raised' },
+};
+const ISTATUS = {
+  open: { l: 'Açık', tone: 'border-bad text-bad' },
+  fixing: { l: 'Tamirde', tone: 'border-warn text-warn' },
+  fixed: { l: 'Çözüldü', tone: 'border-ok text-ok' },
+};
+/** Alt menü rozeti için: açık ciddi arıza sayısı */
+export const openCritical = (issues) => issues.filter((i) => i.severity === 'high' && i.status !== 'fixed').length;
+
+export function IssueLog({ issues, onSave, onDelete, by }) {
+  const blank = { title: '', part: PARTS[0], severity: 'mid', matchNo: '', note: '' };
+  const [f, setF] = useState(blank);
+  const [show, setShow] = useState('active'); // active | fixed | all
+  const list = useMemo(() => {
+    const rank = { high: 0, mid: 1, low: 2 };
+    return [...issues]
+      .filter((i) => (show === 'all' ? true : show === 'fixed' ? i.status === 'fixed' : i.status !== 'fixed'))
+      .sort((a, b) => (a.status === 'fixed') - (b.status === 'fixed') || rank[a.severity] - rank[b.severity] || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }, [issues, show]);
+  const add = async () => {
+    if (!f.title.trim()) return;
+    await onSave({ id: `issue:${rand()}`, kind: 'issue', ...f, title: f.title.trim().slice(0, 100), status: 'open', by, log: [{ at: now(), by, ev: 'open' }], createdAt: now(), updatedAt: now() });
+    setF(blank);
+  };
+  const setStatus = (i, status) => onSave({ ...i, status, fixedAt: status === 'fixed' ? now() : null, assignee: status === 'fixing' ? i.assignee || by : i.assignee, log: [{ at: now(), by, ev: status }, ...(i.log || [])].slice(0, 30), updatedAt: now() });
+  const counts = { open: issues.filter((i) => i.status === 'open').length, fixing: issues.filter((i) => i.status === 'fixing').length, fixed: issues.filter((i) => i.status === 'fixed').length };
+  // en çok sorun çıkaran parça
+  const byPart = PARTS.map((p) => [p, issues.filter((i) => i.part === p).length]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
+
+  return (
+    <div className="grid gap-4">
+      <section className="card grid gap-3">
+        <h2 className="text-lg font-bold">🔧 Arıza günlüğü</h2>
+        <div className="grid grid-cols-3 gap-2 text-center">
+          {Object.entries(ISTATUS).map(([k, s]) => (
+            <div key={k} className="rounded-xl bg-raised p-2">
+              <div className="text-2xl font-extrabold tabular-nums">{counts[k]}</div>
+              <div className="text-[11px] text-muted">{s.l}</div>
+            </div>
+          ))}
+        </div>
+        {byPart.length > 0 && <p className="text-xs text-muted">En çok sorun: {byPart.slice(0, 3).map(([p, n]) => `${p} (${n})`).join(' · ')}</p>}
+        <input className="input" placeholder="Sorun (örn. Sol intake motoru takılıyor)" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} aria-label="Sorun" />
+        <div className="grid grid-cols-2 gap-2">
+          <select className="input" value={f.part} onChange={(e) => setF({ ...f, part: e.target.value })} aria-label="Parça">
+            {PARTS.map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+          <input className="input" placeholder="Maç (isteğe bağlı)" value={f.matchNo} onChange={(e) => setF({ ...f, matchNo: e.target.value.toUpperCase().slice(0, 8) })} aria-label="Arızanın görüldüğü maç" />
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {Object.entries(SEV).map(([k, s]) => (
+            <button key={k} type="button" aria-pressed={f.severity === k} className={`min-h-[44px] rounded-xl text-sm font-bold ${f.severity === k ? s.tone : 'bg-raised text-muted'}`} onClick={() => setF({ ...f, severity: k })}>{s.l}</button>
+          ))}
+        </div>
+        <textarea className="input min-h-[60px]" placeholder="Ayrıntı / olası sebep" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} aria-label="Arıza ayrıntısı" />
+        <button type="button" className="btn-primary" onClick={add} disabled={!f.title.trim()}>➕ Arızayı kaydet</button>
+      </section>
+
+      <div className="grid grid-cols-3 gap-1 rounded-2xl bg-surface p-1">
+        {[['active', 'Açık / tamirde'], ['fixed', 'Çözülen'], ['all', 'Hepsi']].map(([k, l]) => (
+          <button key={k} type="button" className={`min-h-[40px] rounded-xl text-sm font-bold ${show === k ? 'bg-accent text-accent-fg' : 'text-muted'}`} onClick={() => setShow(k)}>{l}</button>
+        ))}
+      </div>
+      {!list.length && <p className="card text-sm text-muted">{show === 'active' ? 'Açık arıza yok 🎉' : 'Kayıt yok.'}</p>}
+      {list.map((i) => (
+        <section key={i.id} className={`card grid gap-2 ${i.status === 'fixed' ? 'opacity-70' : ''}`}>
+          <div className="flex items-start gap-2">
+            <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${SEV[i.severity]?.tone}`}>{SEV[i.severity]?.l}</span>
+            <b className={`min-w-0 flex-1 ${i.status === 'fixed' ? 'line-through' : ''}`}>{i.title}</b>
+            <span className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-bold ${ISTATUS[i.status]?.tone}`}>{ISTATUS[i.status]?.l}</span>
+          </div>
+          <div className="text-xs text-muted">
+            {i.part}{i.matchNo ? ` · ${i.matchNo}` : ''} · {i.by || '?'} · {ago(i.createdAt)}
+            {i.assignee && i.status === 'fixing' ? ` · 🔧 ${i.assignee}` : ''}
+            {i.status === 'fixed' && i.fixedAt ? ` · çözüldü ${ago(i.fixedAt)}` : ''}
+          </div>
+          {i.note && <p className="text-sm">{i.note}</p>}
+          <div className="grid grid-cols-3 gap-1.5">
+            {i.status !== 'fixing' && i.status !== 'fixed' && <button type="button" className="btn min-h-[40px] bg-warn text-xs text-black" onClick={() => setStatus(i, 'fixing')}>🔧 Üstleniyorum</button>}
+            {i.status !== 'fixed' && <button type="button" className="btn min-h-[40px] bg-ok text-xs text-black" onClick={() => setStatus(i, 'fixed')}>✅ Çözüldü</button>}
+            {i.status === 'fixed' && <button type="button" className="btn-ghost min-h-[40px] text-xs" onClick={() => setStatus(i, 'open')}>↺ Tekrar açıldı</button>}
+            <button type="button" className="btn-ghost min-h-[40px] text-xs" onClick={() => confirm(`“${i.title}” silinsin mi?`) && onDelete(i)}>🗑 Sil</button>
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/* ============================ 📒 MAÇ SONRASI DEĞERLENDİRME ============================ */
+const RES = {
+  win: { l: 'Kazandık', tone: 'bg-ok text-black', s: 'G' },
+  loss: { l: 'Kaybettik', tone: 'bg-bad text-white', s: 'M' },
+  tie: { l: 'Berabere', tone: 'bg-warn text-black', s: 'B' },
+};
+const AUTO = { yes: 'Tam çalıştı', partial: 'Kısmen', no: 'Çalışmadı' };
+
+export function Debriefs({ items, onSave, onDelete, by }) {
+  const blank = { matchNo: '', result: null, ours: '', theirs: '', autoRes: null, penalties: 0, feel: 0, well: '', improve: '' };
+  const [f, setF] = useState(blank);
+  const [editId, setEditId] = useState(null);
+  const sorted = useMemo(() => [...items].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')), [items]);
+  const stats = useMemo(() => {
+    const n = items.length;
+    const scores = items.map((d) => Number(d.ours)).filter((x) => Number.isFinite(x) && x > 0);
+    const autoKnown = items.filter((d) => AUTO[d.autoRes]);
+    return {
+      n,
+      w: items.filter((d) => d.result === 'win').length,
+      l: items.filter((d) => d.result === 'loss').length,
+      t: items.filter((d) => d.result === 'tie').length,
+      avg: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null,
+      best: scores.length ? Math.max(...scores) : null,
+      autoPct: autoKnown.length ? Math.round((autoKnown.filter((d) => d.autoRes === 'yes').length / autoKnown.length) * 100) : null,
+      pen: n ? +(items.reduce((a, d) => a + (Number(d.penalties) || 0), 0) / n).toFixed(1) : null,
+    };
+  }, [items]);
+  const chrono = useMemo(() => [...items].filter((d) => Number(d.ours) > 0).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')).slice(-15), [items]);
+  const maxS = Math.max(1, ...chrono.map((d) => Math.max(Number(d.ours) || 0, Number(d.theirs) || 0)));
+  const [hi, setHi] = useState(null);
+
+  const save = async () => {
+    if (!f.matchNo.trim()) return;
+    const base = editId ? items.find((d) => d.id === editId) : null;
+    await onSave({ ...(base || { id: `deb:${rand()}`, kind: 'debrief', createdAt: now(), by }), ...f, matchNo: f.matchNo.trim(), updatedAt: now() });
+    setF(blank);
+    setEditId(null);
+  };
+  const edit = (d) => {
+    setEditId(d.id);
+    setF({ ...blank, ...d });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const seg = (key, opts) => (
+    <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${Object.keys(opts).length}, minmax(0,1fr))` }}>
+      {Object.entries(opts).map(([k, v]) => (
+        <button key={k} type="button" aria-pressed={f[key] === k} className={`min-h-[44px] rounded-xl px-1 text-sm font-bold ${f[key] === k ? (v.tone || 'bg-accent text-accent-fg') : 'bg-raised text-muted'}`} onClick={() => setF({ ...f, [key]: f[key] === k ? null : k })}>
+          {v.l || v}
+        </button>
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="grid gap-4">
+      {stats.n > 0 && (
+        <section className="card grid gap-3">
+          <h2 className="text-lg font-bold">📈 Kendi maçlarımız</h2>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-xl bg-raised p-2"><div className="text-xl font-extrabold tabular-nums">{stats.w}-{stats.l}-{stats.t}</div><div className="text-[11px] text-muted">G-M-B</div></div>
+            <div className="rounded-xl bg-raised p-2"><div className="text-xl font-extrabold tabular-nums">{stats.avg ?? '—'}</div><div className="text-[11px] text-muted">ort. ittifak skoru</div></div>
+            <div className="rounded-xl bg-raised p-2"><div className="text-xl font-extrabold tabular-nums">{stats.best ?? '—'}</div><div className="text-[11px] text-muted">en yüksek</div></div>
+            <div className="rounded-xl bg-raised p-2"><div className="text-xl font-extrabold tabular-nums">{stats.autoPct != null ? `%${stats.autoPct}` : '—'}</div><div className="text-[11px] text-muted">otonom tam çalıştı</div></div>
+            <div className="rounded-xl bg-raised p-2"><div className="text-xl font-extrabold tabular-nums">{stats.pen ?? '—'}</div><div className="text-[11px] text-muted">maç başı ceza</div></div>
+            <div className="rounded-xl bg-raised p-2"><div className="text-xl font-extrabold tabular-nums">{stats.n}</div><div className="text-[11px] text-muted">değerlendirme</div></div>
+          </div>
+          {chrono.length > 1 && (
+            <div className="grid gap-1">
+              <div className="h-5 text-xs font-semibold tabular-nums">{hi != null ? `${chrono[hi].matchNo}: ${chrono[hi].ours}${chrono[hi].theirs ? ` – ${chrono[hi].theirs}` : ''} ${RES[chrono[hi].result]?.l || ''}` : <span className="text-muted">Skorlarımız (son {chrono.length} maç) · çubuğa dokunun</span>}</div>
+              <div className="flex h-28 items-end gap-1 border-b border-line" onPointerLeave={() => setHi(null)}>
+                {chrono.map((d, i) => (
+                  <button key={d.id} type="button" className="flex h-full min-w-0 flex-1 items-end" onPointerEnter={() => setHi(i)} onClick={() => setHi(i)} aria-label={`${d.matchNo}: ${d.ours}`}>
+                    <span className={`block w-full rounded-t ${hi === i ? 'bg-fg' : d.result === 'loss' ? 'bg-bad' : d.result === 'win' ? 'bg-ok' : 'bg-accent'}`} style={{ height: `${Math.max(4, (Number(d.ours) / maxS) * 100)}%` }} />
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-1 text-[10px] text-muted">{chrono.map((d) => <span key={d.id} className="min-w-0 flex-1 truncate text-center">{d.matchNo}</span>)}</div>
+              <p className="text-[11px] text-muted">Yeşil: kazandık · kırmızı: kaybettik · sarı: berabere ya da sonuç girilmedi</p>
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="card grid gap-3">
+        <h2 className="text-lg font-bold">📒 {editId ? 'Değerlendirmeyi düzenle' : 'Maç sonrası değerlendirme'}</h2>
+        <p className="-mt-2 text-xs text-muted">Kendi maçımızdan hemen sonra sürücü ekibiyle doldurun.</p>
+        <input className="input text-lg font-bold" placeholder="Maç (örn. Q14)" value={f.matchNo} onChange={(e) => setF({ ...f, matchNo: e.target.value.toUpperCase().slice(0, 8) })} aria-label="Değerlendirilen maç" />
+        <span className="label mb-0">Sonuç</span>
+        {seg('result', RES)}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="grid gap-1"><span className="text-xs text-muted">Bizim ittifak skoru</span><input className="input" inputMode="numeric" value={f.ours} onChange={(e) => setF({ ...f, ours: e.target.value.replace(/\D/g, '').slice(0, 3) })} aria-label="Bizim skor" /></label>
+          <label className="grid gap-1"><span className="text-xs text-muted">Rakip skoru</span><input className="input" inputMode="numeric" value={f.theirs} onChange={(e) => setF({ ...f, theirs: e.target.value.replace(/\D/g, '').slice(0, 3) })} aria-label="Rakip skor" /></label>
+        </div>
+        <span className="label mb-0">Otonomumuz</span>
+        {seg('autoRes', AUTO)}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="grid gap-1">
+            <span className="text-xs text-muted">Aldığımız ceza</span>
+            <div className="grid grid-cols-[auto_1fr_auto] items-center gap-1">
+              <button type="button" className="btn-ghost min-h-[44px] px-3" onClick={() => setF({ ...f, penalties: Math.max(0, (f.penalties || 0) - 1) })} aria-label="Ceza azalt">−</button>
+              <span className="text-center text-xl font-extrabold tabular-nums">{f.penalties || 0}</span>
+              <button type="button" className="btn-ghost min-h-[44px] px-3" onClick={() => setF({ ...f, penalties: (f.penalties || 0) + 1 })} aria-label="Ceza artır">+</button>
+            </div>
+          </div>
+          <div className="grid gap-1">
+            <span className="text-xs text-muted">Sürüş hissi</span>
+            <div className="flex justify-between">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button key={n} type="button" aria-label={`${n} yıldız`} className={`min-h-[44px] text-2xl ${n <= f.feel ? 'text-warn' : 'text-line'}`} onClick={() => setF({ ...f, feel: f.feel === n ? 0 : n })}>★</button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <textarea className="input min-h-[60px]" placeholder="İyi giden ne oldu?" value={f.well} onChange={(e) => setF({ ...f, well: e.target.value })} aria-label="İyi giden" />
+        <textarea className="input min-h-[60px]" placeholder="Bir sonraki maçta neyi düzeltmeliyiz?" value={f.improve} onChange={(e) => setF({ ...f, improve: e.target.value })} aria-label="Düzeltilecek" />
+        <div className={`grid gap-2 ${editId ? 'grid-cols-[1fr_2fr]' : ''}`}>
+          {editId && <button type="button" className="btn-ghost" onClick={() => (setEditId(null), setF(blank))}>Vazgeç</button>}
+          <button type="button" className="btn-primary" onClick={save} disabled={!f.matchNo.trim()}>💾 {editId ? 'Güncelle' : 'Kaydet'}</button>
+        </div>
+      </section>
+
+      {sorted.map((d) => (
+        <section key={d.id} className="card grid gap-1.5">
+          <div className="flex items-center gap-2">
+            <b className="text-lg">{d.matchNo}</b>
+            {d.result && <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${RES[d.result].tone}`}>{RES[d.result].l}</span>}
+            <span className="flex-1 text-right font-extrabold tabular-nums">{d.ours || '—'}{d.theirs ? ` – ${d.theirs}` : ''}</span>
+          </div>
+          <div className="text-xs text-muted">
+            {AUTO[d.autoRes] ? `Otonom: ${AUTO[d.autoRes]} · ` : ''}{d.penalties ? `${d.penalties} ceza · ` : ''}{d.feel ? `${'★'.repeat(d.feel)} · ` : ''}{d.by || '?'} · {ago(d.createdAt)}
+          </div>
+          {d.well && <p className="text-sm">👍 {d.well}</p>}
+          {d.improve && <p className="text-sm">🛠 {d.improve}</p>}
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className="btn-ghost min-h-[40px] text-xs" onClick={() => edit(d)}>✏️ Düzenle</button>
+            <button type="button" className="btn-ghost min-h-[40px] text-xs" onClick={() => confirm(`${d.matchNo} değerlendirmesi silinsin mi?`) && onDelete(d)}>🗑 Sil</button>
+          </div>
+        </section>
+      ))}
+      {!items.length && <p className="card text-sm text-muted">Henüz değerlendirme yok. Her maçımızdan sonra kısa bir değerlendirme, takımın nerede geliştiğini gösterir.</p>}
+    </div>
+  );
+}

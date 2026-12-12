@@ -129,8 +129,8 @@ export const SLIDES = [
     steps: [
       '🎨 Taktik tahtası: saha üstüne rota çizin, robot simgelerini yerleştirin, ekiple paylaşın.',
       '🔋 Batarya: dolu, şarjda ve boş bataryaları takip edin; sıradaki maç için öneri alın.',
-      '✅ Kontrol listesi: maç öncesi, maç sonrası ve turnuva çantası listeleri.',
-      'Hepsi ekipçe senkronize olur ve internetsiz çalışır.',
+      '✅ Kontrol listesi ve 🔧 arıza günlüğü: hazırlık ve tamir işleri herkesin gözü önünde.',
+      '📒 Maç sonrası değerlendirme: kendi maçlarımızın skor, otonom ve ceza gelişimi.',
     ],
     tip: 'Sürücü ekibi maçtan önce kontrol listesini, maçtan sonra bataryayı işaretlesin.',
     mock: 'crew',
