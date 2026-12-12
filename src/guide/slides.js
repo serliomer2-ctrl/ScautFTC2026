@@ -131,6 +131,7 @@ export const SLIDES = [
       '🔋 Batarya: dolu, şarjda ve boş bataryaları takip edin; sıradaki maç için öneri alın.',
       '✅ Kontrol listesi ve 🔧 arıza günlüğü: hazırlık ve tamir işleri herkesin gözü önünde.',
       '📒 Maç sonrası değerlendirme: kendi maçlarımızın skor, otonom ve ceza gelişimi.',
+      '📣 Duyuru ve 🎤 jüri provası: ekibe anlık duyuru, mülakat soruları ve zamanlayıcı.',
     ],
     tip: 'Sürücü ekibi maçtan önce kontrol listesini, maçtan sonra bataryayı işaretlesin.',
     mock: 'crew',

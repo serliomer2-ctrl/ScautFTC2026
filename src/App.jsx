@@ -48,7 +48,7 @@ import { StreamScout } from './components/StreamScout.jsx';
 import { ACCENTS, COLOR_TOKENS, DEFAULT_UI, FONTS, TEXT_SIZES, applyUi, rgbToHex } from './lib/uiPrefs.js';
 import { Arrange, Box, CustomProvider, DomCustomizer, EMPTY_CUSTOM, EditBar, PickLayer, sortByOrder, useUiEngine } from './lib/custom.jsx';
 import LangPicker from './components/LangPicker.jsx';
-import { Batteries, Checklists, Debriefs, IssueLog, StrategyBoard, openCritical } from './components/TeamTools.jsx';
+import { AnnouncementBanner, Announcements, Batteries, Checklists, Debriefs, IssueLog, JudgePrep, StrategyBoard, openCritical } from './components/TeamTools.jsx';
 import { sigName } from './lib/domCustom.js';
 import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
 import { LiveWatcher } from './components/LiveWatch.jsx';
@@ -73,7 +73,7 @@ const MAIN = [
   { id: 'scout', icon: '📝', label: 'Scout', subs: [['match', '⚡ Maç'], ['form', '📝 Detaylı'], ['pit', '🔧 Pit']] },
   { id: 'tasks', icon: '✅', label: 'Görevler', subs: [['tasks', 'Görevler']] },
   { id: 'sync', icon: '📡', label: 'Sync / QR', subs: [['list', 'Sync']] },
-  { id: 'crew', icon: '🛠', label: 'Ekip', subs: [['board', '🎨 Tahta'], ['battery', '🔋 Batarya'], ['checks', '✅ Liste'], ['issues', '🔧 Arıza'], ['debrief', '📒 Değerl.']] },
+  { id: 'crew', icon: '🛠', label: 'Ekip', subs: [['board', '🎨 Tahta'], ['battery', '🔋 Batarya'], ['checks', '✅ Liste'], ['issues', '🔧 Arıza'], ['debrief', '📒 Değerl.'], ['news', '📣 Duyuru'], ['judge', '🎤 Jüri']] },
   { id: 'teams', icon: '🏆', label: 'Takımlar', subs: [['teams', 'Takımlar']], master: true },
   { id: 'strategy', icon: '🧠', label: 'Strateji', subs: [['brief', '📣 Brifing'], ['picklist', '📋 Liste'], ['alliance', '🤝 İttifak'], ['draft', '🎯 Seçim'], ['predict', '🎲 Simül.'], ['report', '📄 Rapor'], ['stream', '📺 Yayın']], master: true },
 ];
@@ -347,6 +347,8 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   const issues = useMemo(() => allRecords.filter((r) => r.kind === 'issue'), [allRecords]);
   const debriefs = useMemo(() => allRecords.filter((r) => r.kind === 'debrief'), [allRecords]);
   const critical = openCritical(issues);
+  const announcements = useMemo(() => allRecords.filter((r) => r.kind === 'announce'), [allRecords]);
+  const judgeAnswers = useMemo(() => allRecords.filter((r) => r.kind === 'judgeqa'), [allRecords]);
   const pitRecords = useMemo(() => allRecords.filter((r) => r.kind === 'pit'), [allRecords]);
   const streamRecs = useMemo(() => allRecords.filter((r) => r.kind === 'stream' && !r.deleted), [allRecords]);
   const pitByTeam = useMemo(() => Object.fromEntries(pitRecords.map((r) => [String(r.team?.number), r])), [pitRecords]);
@@ -977,6 +979,8 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
         <p className="mt-3 rounded-xl bg-bad/15 p-3 text-sm text-bad">{undecryptable} kayıt çözülemedi (farklı anahtarla şifrelenmiş).</p>
       )}
 
+      {tab !== 'news' && <AnnouncementBanner key={announcements.length} items={announcements} by={auth.adSoyad} onOpen={() => (setTab('news'), window.scrollTo({ top: 0 }))} />}
+
       <main className="mt-4">
         {visibleSubs(mainOf(tab)).length > 1 && (
           <div className="mb-4 grid gap-1 rounded-2xl bg-surface p-1" style={{ gridTemplateColumns: `repeat(${visibleSubs(mainOf(tab)).length > 6 ? Math.ceil(visibleSubs(mainOf(tab)).length / 2) : visibleSubs(mainOf(tab)).length}, minmax(0,1fr))` }}>
@@ -1082,6 +1086,8 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
         {tab === 'checks' && <Checklists lists={checklists} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} />}
         {tab === 'issues' && <IssueLog issues={issues} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} />}
         {tab === 'debrief' && <Debriefs items={debriefs} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} />}
+        {tab === 'news' && <Announcements items={announcements} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} />}
+        {tab === 'judge' && <JudgePrep answers={judgeAnswers} onSave={saveTool} by={auth.adSoyad} />}
 
         {tab === 'pit' && (
           <PitScouting

@@ -17,6 +17,13 @@ const CACHE = path.join(ROOT, 'scripts/i18n-cache');
 fs.mkdirSync(CACHE, { recursive: true });
 const src = JSON.parse(fs.readFileSync(path.join(OUT, '_src.json'), 'utf8'));
 const all = [...src.exact, ...src.tpl];
+/** Yazı listesinin parmak izi: dil dosyası hangi listeye göre yazıldıysa onu taşır (uygulama uyuşmazsa dosyayı kullanmaz) */
+const hashList = (arr) => {
+  let h = 2166136261;
+  for (const ch of arr.join('\u0001')) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0;
+  return h.toString(36);
+};
+const SRC_HASH = hashList(all);
 const OVERRIDES = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/i18n-overrides.json'), 'utf8'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -141,7 +148,11 @@ async function lang(tl) {
   // hiç değişmeyen çok fazla yazı varsa dil desteklenmiyor demektir
   const same = all.filter((s) => cache[s] === s && /\p{L}{4,}/u.test(s)).length;
   const have = all.filter((s) => cache[s] != null).length;
-  const ok = same / all.length < 0.6 && have / all.length > 0.9;
+  // Dil destekleniyor mu (çeviri gerçekten yapılmış mı) – listede gösterilip gösterilmeyeceğine karar verir.
+  // Dosya ise her zaman güncel yazı listesine göre yeniden yazılır: eski dosya kalırsa çeviriler kayar!
+  const ok = same / all.length < 0.6 && have / all.length > 0.5;
+  const stale = path.join(OUT, `${tl}.json`);
+  if (!ok && fs.existsSync(stale)) fs.unlinkSync(stale);
   // elle düzeltmeler (bağlamsız kısa kelimelerde makine çevirisi yanılabiliyor)
   const ov = OVERRIDES[tl] || {};
   const val = (s) => {
@@ -149,7 +160,7 @@ async function lang(tl) {
     if (v && tl === 'en') v = v.replace(/\bQuest(s?)\b/g, 'Task$1').replace(/\bquest(s?)\b/g, 'task$1');
     return v;
   };
-  if (ok) fs.writeFileSync(path.join(OUT, `${tl}.json`), JSON.stringify({ e: src.exact.map(val), t: src.tpl.map(val) }));
+  if (ok) fs.writeFileSync(path.join(OUT, `${tl}.json`), JSON.stringify({ h: SRC_HASH, e: src.exact.map(val), t: src.tpl.map(val) }));
   return { tl, ok, same, n: todo.length };
 }
 

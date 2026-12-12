@@ -782,3 +782,259 @@ export function Debriefs({ items, onSave, onDelete, by }) {
     </div>
   );
 }
+
+/* ============================ 📣 EKİP DUYURULARI ============================ */
+const SEEN_ANN = 'bb2.ann.seen';
+export const loadSeenAnn = () => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(SEEN_ANN)) || []);
+  } catch {
+    return new Set();
+  }
+};
+export const markAnnSeen = (ids) => {
+  const s = loadSeenAnn();
+  ids.forEach((i) => s.add(i));
+  try {
+    localStorage.setItem(SEEN_ANN, JSON.stringify([...s].slice(-300)));
+  } catch { /* depolama yok */ }
+};
+/** Gösterilecek duyurular: süresi geçmemiş olanlar (sabitlenmiş olanlar hep) */
+export const liveAnnouncements = (items) => {
+  const t = Date.now();
+  return items.filter((a) => a.pin || !a.expiresAt || Date.parse(a.expiresAt) > t).sort((a, b) => (b.urgent - a.urgent) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+};
+
+/** Uygulamanın üstünde görünen bant: okunmamış ilk duyuru */
+export function AnnouncementBanner({ items, by, onOpen }) {
+  const [seen, setSeen] = useState(loadSeenAnn);
+  const live = liveAnnouncements(items).filter((a) => !seen.has(a.id) && a.by !== by);
+  if (!live.length) return null;
+  const a = live[0];
+  const ok = () => {
+    markAnnSeen([a.id]);
+    setSeen(loadSeenAnn());
+  };
+  return (
+    <div role="status" className={`mt-3 flex items-start gap-3 rounded-2xl border-2 p-3 ${a.urgent ? 'border-bad bg-bad/15' : 'border-accent bg-accent/10'}`}>
+      <span className="text-2xl">{a.urgent ? '🚨' : '📣'}</span>
+      <div className="min-w-0 flex-1">
+        <p className="whitespace-pre-wrap text-sm font-semibold">{a.text}</p>
+        <p className="text-xs text-muted">{a.by || '?'} · {ago(a.createdAt)}{live.length > 1 ? ` · +${live.length - 1} duyuru daha` : ''}</p>
+      </div>
+      <div className="grid gap-1">
+        <button type="button" className="btn-primary min-h-[40px] px-3 text-sm" onClick={ok}>Okudum</button>
+        {live.length > 1 && <button type="button" className="btn-ghost min-h-[36px] px-2 text-xs" onClick={onOpen}>Tümü</button>}
+      </div>
+    </div>
+  );
+}
+
+export function Announcements({ items, onSave, onDelete, by }) {
+  const [text, setText] = useState('');
+  const [urgent, setUrgent] = useState(false);
+  const [pin, setPin] = useState(false);
+  const [hours, setHours] = useState(6);
+  const [, force] = useState(0);
+  const seen = loadSeenAnn();
+  const live = liveAnnouncements(items);
+  const old = items.filter((a) => !live.includes(a)).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  useEffect(() => {
+    // listeyi görmek = okumak
+    markAnnSeen(live.map((a) => a.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items.length]);
+  const post = async () => {
+    const t = text.trim();
+    if (!t) return;
+    await onSave({ id: `ann:${rand()}`, kind: 'announce', text: t.slice(0, 500), urgent, pin, by, expiresAt: pin ? null : new Date(Date.now() + hours * 3600000).toISOString(), createdAt: now(), updatedAt: now() });
+    setText('');
+    setUrgent(false);
+    setPin(false);
+  };
+  const row = (a) => (
+    <section key={a.id} className={`card grid gap-2 ${a.urgent ? 'border-2 border-bad' : ''}`}>
+      <div className="flex items-start gap-2">
+        <span className="text-xl">{a.urgent ? '🚨' : a.pin ? '📌' : '📣'}</span>
+        <p className="min-w-0 flex-1 whitespace-pre-wrap">{a.text}</p>
+        {!seen.has(a.id) && a.by !== by && <span className="rounded-full bg-accent px-2 text-[10px] font-bold text-accent-fg">yeni</span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+        <span className="flex-1">{a.by || '?'} · {ago(a.createdAt)}{a.pin ? ' · sabitlendi' : a.expiresAt ? ` · ${Date.parse(a.expiresAt) > Date.now() ? 'süresi doluyor' : 'süresi doldu'} ${new Date(a.expiresAt).toLocaleTimeString('tr', { hour: '2-digit', minute: '2-digit' })}` : ''}</span>
+        <button type="button" className="min-h-[36px] px-2" onClick={() => onSave({ ...a, pin: !a.pin, expiresAt: a.pin ? new Date(Date.now() + 3 * 3600000).toISOString() : null, updatedAt: now() }).then(() => force((n) => n + 1))}>{a.pin ? 'Sabitlemeyi kaldır' : '📌 Sabitle'}</button>
+        <button type="button" className="min-h-[36px] px-2" aria-label="Duyuruyu sil" onClick={() => confirm('Duyuru silinsin mi?') && onDelete(a)}>🗑</button>
+      </div>
+    </section>
+  );
+  return (
+    <div className="grid gap-4">
+      <section className="card grid gap-3">
+        <h2 className="text-lg font-bold">📣 Ekip duyuruları</h2>
+        <p className="-mt-2 text-xs text-muted">Yazdığınız duyuru ekipteki herkesin ekranının üstünde, “Okudum” diyene kadar görünür.</p>
+        <textarea className="input min-h-[80px]" placeholder="örn. Q14 için 10:30’da kuyrukta olun, B3 bataryasını getirin" value={text} onChange={(e) => setText(e.target.value)} aria-label="Duyuru metni" />
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" aria-pressed={urgent} className={`min-h-[44px] rounded-xl text-sm font-bold ${urgent ? 'bg-bad text-white' : 'bg-raised'}`} onClick={() => setUrgent(!urgent)}>🚨 Acil</button>
+          <button type="button" aria-pressed={pin} className={`min-h-[44px] rounded-xl text-sm font-bold ${pin ? 'bg-accent text-accent-fg' : 'bg-raised'}`} onClick={() => setPin(!pin)}>📌 Sabitle</button>
+        </div>
+        {!pin && (
+          <label className="flex items-center gap-2 text-sm">
+            <span className="text-muted">Gösterim süresi</span>
+            <select className="input min-h-[40px] w-auto py-1" value={hours} onChange={(e) => setHours(Number(e.target.value))} aria-label="Gösterim süresi">
+              <option value={1}>1 saat</option>
+              <option value={3}>3 saat</option>
+              <option value={6}>6 saat</option>
+              <option value={24}>1 gün</option>
+              <option value={72}>3 gün</option>
+            </select>
+          </label>
+        )}
+        <button type="button" className="btn-primary" onClick={post} disabled={!text.trim()}>📣 Duyur</button>
+      </section>
+      {live.map(row)}
+      {!live.length && <p className="card text-sm text-muted">Şu an geçerli duyuru yok.</p>}
+      {old.length > 0 && (
+        <details className="card">
+          <summary className="cursor-pointer select-none text-sm font-bold text-muted">Süresi dolan duyurular ({old.length})</summary>
+          <div className="mt-2 grid gap-2">{old.slice(0, 20).map(row)}</div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/* ============================ 🎤 JÜRİ MÜLAKAT PROVASI ============================ */
+export const JUDGE_QS = [
+  ['🛠 Mühendislik süreci', [
+    'Robotunuzu tasarlarken hangi adımları izlediniz?',
+    'Sezon boyunca robotunuzda yaptığınız en büyük değişiklik neydi ve neden yaptınız?',
+    'Bir tasarım kararını verirken seçenekleri nasıl karşılaştırdınız?',
+    'Başarısız olan bir fikirden ne öğrendiniz?',
+    'Prototiplerinizi nasıl test ettiniz?',
+  ]],
+  ['🤖 Robot tasarımı', [
+    'Robotunuzun en gurur duyduğunuz parçası hangisi ve neden?',
+    'Intake mekanizmanızı nasıl geliştirdiniz?',
+    'Robotunuzu sahadaki görevler için nasıl optimize ettiniz?',
+    'Hangi parçaları kendiniz ürettiniz (3D baskı, CNC, kesim)?',
+    'Robotun ağırlık ve boyut sınırlarını nasıl yönettiniz?',
+  ]],
+  ['💻 Yazılım ve kontrol', [
+    'Otonom programınız nasıl çalışıyor?',
+    'Hangi sensörleri kullanıyorsunuz ve ne için?',
+    'Sürücüye yardımcı olan özellikleriniz neler?',
+    'Yazılımda karşılaştığınız en zor sorun neydi, nasıl çözdünüz?',
+    'Kodunuzu ekip içinde nasıl yönetiyor ve test ediyorsunuz?',
+  ]],
+  ['🤝 Takım ve topluluk', [
+    'Takımınızda görevler nasıl paylaşılıyor?',
+    'Yeni üyelere nasıl öğretiyorsunuz?',
+    'Bu sezon topluluğa yönelik hangi etkinlikleri yaptınız?',
+    'Başka takımlara nasıl yardım ettiniz?',
+    'Takım içinde anlaşmazlıkları nasıl çözüyorsunuz?',
+  ]],
+  ['🎯 Strateji', [
+    'Maç stratejinizi nasıl belirliyorsunuz?',
+    'Scouting verisini nasıl topluyor ve kullanıyorsunuz?',
+    'İttifak ortağınızla nasıl iş birliği yapıyorsunuz?',
+    'Bir maçta işler planlandığı gibi gitmezse ne yapıyorsunuz?',
+  ]],
+  ['📒 Portfolyo ve gelecek', [
+    'Mühendislik portfolyonuzu nasıl hazırladınız?',
+    'Bu sezon kişisel olarak ne öğrendiniz?',
+    'Takımınızın gelecek sezon için hedefleri neler?',
+    'Sponsorluk ve kaynak bulma konusunda neler yaptınız?',
+  ]],
+];
+
+export function JudgePrep({ answers, onSave, by }) {
+  const all = useMemo(() => JUDGE_QS.flatMap(([cat, qs], ci) => qs.map((q, qi) => ({ id: `${ci}.${qi}`, cat, q }))), []);
+  const byId = useMemo(() => new Map(answers.map((a) => [a.qid, a])), [answers]);
+  const [cur, setCur] = useState(null);
+  const [draft, setDraft] = useState('');
+  const [mins, setMins] = useState(5);
+  const [start, setStart] = useState(null);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!start) return undefined;
+    const t = setInterval(() => tick((n) => n + 1), 500);
+    return () => clearInterval(t);
+  }, [start]);
+  const left = start ? Math.max(0, mins * 60 - Math.floor((Date.now() - start) / 1000)) : mins * 60;
+  const done = answers.filter((a) => (a.text || '').trim()).length;
+  const pickRandom = () => {
+    const pool = all.filter((x) => x.id !== cur?.id);
+    const q = pool[Math.floor(Math.random() * pool.length)];
+    choose(q);
+  };
+  const choose = (q) => {
+    setCur(q);
+    setDraft(byId.get(q.id)?.text || '');
+  };
+  const saveAns = async () => {
+    const ex = byId.get(cur.id);
+    await onSave({ ...(ex || { id: `qa:${cur.id}`, kind: 'judgeqa', qid: cur.id, createdAt: now() }), q: cur.q, text: draft.trim().slice(0, 2000), by, updatedAt: now() });
+  };
+  const mm = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+
+  return (
+    <div className="grid gap-4">
+      <section className="card grid gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-lg font-bold">🎤 Jüri mülakat provası</h2>
+          <span className="rounded-full bg-raised px-2 py-0.5 text-xs font-bold">{done}/{all.length} hazır</span>
+        </div>
+        <div className="h-2 overflow-hidden rounded-full bg-raised"><div className="h-full rounded-full bg-accent" style={{ width: `${(done / all.length) * 100}%` }} /></div>
+        <div className="grid grid-cols-[1fr_auto] items-center gap-2 rounded-2xl bg-raised p-3">
+          <div>
+            <div className={`text-4xl font-black tabular-nums ${start && left === 0 ? 'text-bad' : start && left < 60 ? 'text-warn' : ''}`}>{mm}</div>
+            <div className="text-xs text-muted">Sunum / cevap süresi</div>
+          </div>
+          <div className="grid gap-1">
+            <select className="input min-h-[36px] py-0 text-sm" value={mins} onChange={(e) => (setMins(Number(e.target.value)), setStart(null))} aria-label="Süre">
+              {[1, 2, 5, 10, 15].map((m) => <option key={m} value={m}>{m} dk</option>)}
+            </select>
+            <button type="button" className="btn-primary min-h-[40px] px-3 text-sm" onClick={() => setStart(start ? null : Date.now())}>{start ? '■ Durdur' : '▶ Başlat'}</button>
+          </div>
+        </div>
+        <button type="button" className="btn-primary min-h-[52px]" onClick={pickRandom}>🎲 Rastgele soru</button>
+      </section>
+
+      {cur && (
+        <section className="card grid gap-3 border-2 border-accent">
+          <div className="text-xs font-bold text-muted">{cur.cat}</div>
+          <p className="text-xl font-extrabold leading-snug">{cur.q}</p>
+          <textarea className="input min-h-[120px]" placeholder="Ekip olarak cevabımız: anahtar noktalar, örnekler, rakamlar…" value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Cevap notu" />
+          {byId.get(cur.id)?.by && <p className="text-xs text-muted">Son düzenleyen: {byId.get(cur.id).by} · {ago(byId.get(cur.id).updatedAt)}</p>}
+          <div className="grid grid-cols-[1fr_2fr] gap-2">
+            <button type="button" className="btn-ghost" onClick={() => setCur(null)}>Kapat</button>
+            <button type="button" className="btn-primary" onClick={saveAns}>💾 Cevabı kaydet</button>
+          </div>
+        </section>
+      )}
+
+      {JUDGE_QS.map(([cat], ci) => {
+        const qs = all.filter((x) => x.id.startsWith(`${ci}.`));
+        const ok = qs.filter((x) => (byId.get(x.id)?.text || '').trim()).length;
+        return (
+          <details key={cat} className="card">
+            <summary className="flex cursor-pointer select-none items-center gap-2 font-bold">
+              <span className="flex-1">{cat}</span>
+              <span className={`rounded-full px-2 py-0.5 text-xs ${ok === qs.length ? 'bg-ok text-black' : 'bg-raised'}`}>{ok}/{qs.length}</span>
+            </summary>
+            <div className="mt-2 grid gap-1.5">
+              {qs.map((x) => {
+                const has = (byId.get(x.id)?.text || '').trim();
+                return (
+                  <button key={x.id} type="button" className={`flex items-start gap-2 rounded-xl p-2 text-left text-sm ${cur?.id === x.id ? 'bg-accent/15' : 'bg-raised'}`} onClick={() => (choose(x), window.scrollTo({ top: 0, behavior: 'smooth' }))}>
+                    <span>{has ? '✅' : '⬜'}</span>
+                    <span className="min-w-0 flex-1">{x.q}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </details>
+        );
+      })}
+    </div>
+  );
+}

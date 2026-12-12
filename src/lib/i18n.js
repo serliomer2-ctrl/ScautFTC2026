@@ -13,8 +13,19 @@ async function getJson(u) {
   return r.json();
 }
 
+/** Yazı listesinin parmak izi (scripts/i18n-translate.mjs ile aynı) */
+export const hashList = (arr) => {
+  let h = 2166136261;
+  for (const ch of arr.join('\u0001')) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0;
+  return h.toString(36);
+};
+/** Dil dosyası bu yazı listesine göre mi yazılmış? Değilse çeviriler kayar → kullanılmaz */
+const fits = (src, data) => !!data && data.e?.length === src.exact.length && data.t?.length === src.tpl.length && (!data.h || data.h === (src._h ||= hashList([...src.exact, ...src.tpl])));
+
 /** Ham çeviri verisinden hızlı arama yapısı kurar */
-export function buildDict(src, data, fb) {
+export function buildDict(src, data0, fb0) {
+  const data = fits(src, data0) ? data0 : { e: [], t: [] };
+  const fb = fits(src, fb0) ? fb0 : null;
   // fb: yedek dil (İngilizce) – bu dilde henüz çevrilmemiş yazılar Türkçe yerine İngilizce görünür
   const pick = (k, i) => data[k][i] || fb?.[k]?.[i] || null;
   const exact = new Map();

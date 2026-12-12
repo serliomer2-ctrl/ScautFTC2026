@@ -63,6 +63,8 @@ export function describe(prev, next) {
     return null;
   }
   if (kind === 'debrief') return prev ? null : `${next.matchNo} maç değerlendirmesini ekledi`;
+  if (kind === 'announce') return prev ? null : `${next.urgent ? '🚨 acil ' : ''}duyuru yaptı: “${String(next.text || '').slice(0, 60)}”`;
+  if (kind === 'judgeqa') return prev ? null : 'bir jüri sorusunu cevapladı';
   if (kind === 'board') return `“${next.title || 'Taktik'}” taktik tahtasını ${prev ? 'güncelledi' : 'paylaştı'}`;
   if (kind === 'battery') {
     const ev = { used: 'maçta kullandı', charging: 'şarja taktı', charged: 'doldu olarak işaretledi', retired: 'kullanım dışı bıraktı' }[next.status];
