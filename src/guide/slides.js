@@ -33,11 +33,12 @@ export const SLIDES = [
   {
     icon: '🧭',
     title: 'Ana menü',
-    sub: 'Ekranın altındaki beş sekme',
+    sub: 'Ekranın altındaki sekmeler',
     steps: [
       '📝 Scout: maç ekranı, detaylı form ve pit incelemesi.',
       '✅ Görevler: kime hangi maçın verildiği.',
       '📡 Sync / QR: senkronizasyon, QR ile aktarım, kayıt listesi.',
+      '🛠 Ekip: taktik tahtası, batarya ve kontrol listeleri.',
       '🏆 Takımlar ve 🧠 Strateji: analizler (Master rolünde görünür).',
     ],
     tip: 'Üstteki Scouter / Master düğmesiyle rolünüzü değiştirebilirsiniz.',
@@ -120,6 +121,19 @@ export const SLIDES = [
     ],
     tip: 'Takıma dokunarak profilini açın.',
     mock: 'teams',
+  },
+  {
+    icon: '🛠',
+    title: 'Ekip araçları',
+    sub: 'Takımınızın turnuva günü işleri',
+    steps: [
+      '🎨 Taktik tahtası: saha üstüne rota çizin, robot simgelerini yerleştirin, ekiple paylaşın.',
+      '🔋 Batarya: dolu, şarjda ve boş bataryaları takip edin; sıradaki maç için öneri alın.',
+      '✅ Kontrol listesi: maç öncesi, maç sonrası ve turnuva çantası listeleri.',
+      'Hepsi ekipçe senkronize olur ve internetsiz çalışır.',
+    ],
+    tip: 'Sürücü ekibi maçtan önce kontrol listesini, maçtan sonra bataryayı işaretlesin.',
+    mock: 'crew',
   },
   {
     icon: '🧠',

@@ -36,6 +36,9 @@ export function describe(prev, next) {
     if (prev.kind === 'pit') return `#${prev.team?.number ?? '?'} pit kaydını sildi`;
     if (prev.kind === 'task') return `“${prev.title || 'Görev'}” görevini sildi`;
     if (prev.kind === 'note') return 'bir notu sildi';
+    if (prev.kind === 'board') return `“${prev.title || 'Taktik'}” tahtasını sildi`;
+    if (prev.kind === 'battery') return `${prev.name || 'bir'} bataryasını sildi`;
+    if (prev.kind === 'check') return `“${prev.title || 'Liste'}” listesini sildi`;
     return null;
   }
   const kind = next.kind || prev?.kind;
@@ -52,6 +55,19 @@ export function describe(prev, next) {
     return `${t} görevini güncelledi`;
   }
   if (kind === 'note') return prev ? 'bir notu güncelledi' : 'not ekledi';
+  if (kind === 'board') return `“${next.title || 'Taktik'}” taktik tahtasını ${prev ? 'güncelledi' : 'paylaştı'}`;
+  if (kind === 'battery') {
+    const ev = { used: 'maçta kullandı', charging: 'şarja taktı', charged: 'doldu olarak işaretledi', retired: 'kullanım dışı bıraktı' }[next.status];
+    if (!prev) return `${next.name} bataryasını ekledi`;
+    return prev.status !== next.status && ev ? `${next.name} bataryasını ${ev}` : null;
+  }
+  if (kind === 'check') {
+    const d = (next.items || []).filter((i) => i.done).length;
+    const pd = (prev?.items || []).filter((i) => i.done).length;
+    if (!prev) return `“${next.title}” kontrol listesini ekledi`;
+    if (d === (next.items || []).length && d > pd) return `“${next.title}” listesini tamamladı ✅`;
+    return null;
+  }
   if (kind === 'member') {
     if (next.removed && !prev?.removed) return `${next.adSoyad || 'bir üyeyi'} takımdan çıkardı`;
     if (prev && next.role !== prev.role) return `${next.adSoyad || 'bir üyenin'} rolünü ${next.role === 'mentor' ? 'mentör' : 'üye'} yaptı`;

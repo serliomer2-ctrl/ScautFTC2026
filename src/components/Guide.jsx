@@ -132,6 +132,13 @@ const SECTIONS = [
     ],
   },
   {
+    id: 'ekip', t: '🛠 Ekip', body: [
+      ['🎨 Taktik tahtası', 'Ekip → 🎨 Tahta: saha resmi üstüne ✏️ kalem ya da ➜ ok ile rota çizin, 🤖 Taşı ile K1/K2/M1/M2 robot simgelerini yerleştirin, 🧽 ile çizgi silin. Başlık, maç ve plan notu yazıp “Kaydet ve paylaş”a basın: tüm ekip görür. Kayıtlı tahtalar listesinden açıp güncelleyebilirsiniz.'],
+      ['🔋 Batarya', 'Ekip → 🔋 Batarya: bataryaları ekleyin (B1, B2…). Durum akışı: 🔋 Dolu → 🤖 Maçta kullanıldı → 🔌 Şarja takıldı → ⚡ Şarj oldu. Uygulama sıradaki maç için en uzun süredir dolu bekleyen bataryayı önerir; voltaj 12,8 V altındaysa uyarır. Her bataryanın maç sayısı ve geçmişi tutulur.'],
+      ['✅ Kontrol listesi', 'Ekip → ✅ Liste: hazır şablonlar (maç öncesi, maç sonrası, turnuva çantası) ya da boş liste. Maddeleri işaretleyen kişi ve zaman görünür; her maçtan önce ↺ Sıfırla. İki kişi aynı anda işaretlerse son kaydeden geçerli olur.'],
+    ],
+  },
+  {
     id: 'gorevler', t: '✅ Görevler', body: [
       ['Mentör', 'Görevler → Mentör → ➕ Görev Ata: 🎯 maç izleme (aralık + istasyon ya da Tüm robotlar), 🔧 pit, 🧠 özel. 📊 Takip’te canlı ilerleme; 4+ ardışık maçta yorgunluk uyarısı.'],
       ['Birden çok kişiye görev', 'Kime bölümünde birden çok kişiye dokunun (ya da “Herkesi seç”). Her kişiye görevin kendi kopyası gider; herkes kendi ilerlemesini tamamlar, kartta “👥 N kişiye verildi” yazar. Maç izlemede “Robotları kişilere dağıt” ile her kişiye sırayla farklı robot (Kırmızı 1, Kırmızı 2, Mavi 1, Mavi 2) verilir; kapalıysa herkes aynı robotu izler (çift gözlem için). 👥 Ortak havuz tek başına seçilir.'],

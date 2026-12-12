@@ -1,0 +1,544 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+
+/**
+ * 🛠 Ekip sekmesi: takımın kendi işleri için araçlar. Hepsi oda kaydı olarak saklanır,
+ * ekipçe senkronize olur ve çevrimdışı çalışır.
+ *   🎨 Taktik tahtası  kind:'board'   – saha üstüne çizim + robot simgeleri, maç bazında
+ *   🔋 Batarya         kind:'battery' – şarj durumu, voltaj, kullanım geçmişi
+ *   ✅ Kontrol listesi kind:'check'   – turnuva günü listeleri
+ */
+const rand = () => Math.random().toString(36).slice(2, 10);
+const now = () => new Date().toISOString();
+const ago = (iso) => {
+  if (!iso) return '—';
+  const s = Math.round((Date.now() - new Date(iso)) / 1000);
+  if (s < 60) return 'az önce';
+  if (s < 3600) return `${Math.round(s / 60)} dk önce`;
+  if (s < 86400) return `${Math.round(s / 3600)} sa önce`;
+  return `${Math.round(s / 86400)} gün önce`;
+};
+
+/* ============================ 🎨 TAKTİK TAHTASI ============================ */
+const COLORS = [
+  ['#ef4444', 'Kırmızı'],
+  ['#3b82f6', 'Mavi'],
+  ['#facc15', 'Sarı'],
+  ['#ffffff', 'Beyaz'],
+  ['#22c55e', 'Yeşil'],
+];
+const TOKENS0 = [
+  { t: 'K1', c: '#ef4444', x: 120, y: 880 },
+  { t: 'K2', c: '#ef4444', x: 260, y: 880 },
+  { t: 'M1', c: '#3b82f6', x: 740, y: 880 },
+  { t: 'M2', c: '#3b82f6', x: 880, y: 880 },
+];
+const MAX_POINTS = 2400; // kayıt boyutu sınırı (~32 KB) için
+
+function drawBoard(ctx, size, img, board, sel) {
+  ctx.clearRect(0, 0, size, size);
+  if (img?.complete) ctx.drawImage(img, 0, 0, size, size);
+  else {
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(0, 0, size, size);
+  }
+  const k = size / 1000;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const s of board.strokes) {
+    const p = s.p;
+    if (p.length < 2) continue;
+    ctx.strokeStyle = s.c;
+    ctx.lineWidth = s.w * k;
+    ctx.beginPath();
+    ctx.moveTo(p[0] * k, p[1] * k);
+    for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i] * k, p[i + 1] * k);
+    if (p.length === 2) ctx.lineTo(p[0] * k + 0.1, p[1] * k);
+    ctx.stroke();
+    // ok ucu
+    if (s.a && p.length >= 4) {
+      const n = p.length;
+      const [x2, y2, x1, y1] = [p[n - 2], p[n - 1], p[Math.max(0, n - 8)], p[Math.max(1, n - 7)]];
+      const ang = Math.atan2(y2 - y1, x2 - x1);
+      const L = 26;
+      ctx.beginPath();
+      ctx.moveTo(x2 * k, y2 * k);
+      ctx.lineTo((x2 - L * Math.cos(ang - 0.45)) * k, (y2 - L * Math.sin(ang - 0.45)) * k);
+      ctx.moveTo(x2 * k, y2 * k);
+      ctx.lineTo((x2 - L * Math.cos(ang + 0.45)) * k, (y2 - L * Math.sin(ang + 0.45)) * k);
+      ctx.stroke();
+    }
+  }
+  for (const t of board.tokens) {
+    const r = 34 * k;
+    ctx.fillStyle = t.c;
+    ctx.strokeStyle = sel === t.t ? '#facc15' : '#000';
+    ctx.lineWidth = (sel === t.t ? 6 : 3) * k;
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(t.x * k - r, t.y * k - r, r * 2, r * 2, 10 * k) : ctx.rect(t.x * k - r, t.y * k - r, r * 2, r * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = `900 ${24 * k}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(t.t, t.x * k, t.y * k + 1);
+  }
+}
+
+export function StrategyBoard({ boards, onSave, onDelete, by, flash }) {
+  const empty = () => ({ id: `board:${rand()}`, kind: 'board', title: '', matchNo: '', note: '', strokes: [], tokens: TOKENS0.map((t) => ({ ...t })) });
+  const [board, setBoard] = useState(empty);
+  const [tool, setTool] = useState('pen'); // pen | arrow | move | erase
+  const [color, setColor] = useState(COLORS[0][0]);
+  const [width, setWidth] = useState(8);
+  const [dirty, setDirty] = useState(false);
+  const [hist, setHist] = useState([]);
+  const wrap = useRef(null);
+  const cv = useRef(null);
+  const img = useRef(null);
+  const drag = useRef(null);
+  const [size, setSize] = useState(340);
+
+  useEffect(() => {
+    const i = new Image();
+    i.src = new URL(`${import.meta.env.BASE_URL || '/'}field.png`, location.href).href;
+    i.onload = () => redraw();
+    img.current = i;
+    const ro = new ResizeObserver(() => setSize(Math.min(720, wrap.current?.clientWidth || 340)));
+    if (wrap.current) ro.observe(wrap.current);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const redraw = (b = board, sel = drag.current?.token) => {
+    const c = cv.current;
+    if (!c) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (c.width !== Math.round(size * dpr)) {
+      c.width = Math.round(size * dpr);
+      c.height = Math.round(size * dpr);
+    }
+    const ctx = c.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawBoard(ctx, size, img.current, b, sel);
+  };
+  useEffect(() => redraw(), [board, size]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const points = board.strokes.reduce((n, s) => n + s.p.length / 2, 0);
+  const pos = (e) => {
+    const r = cv.current.getBoundingClientRect();
+    return [Math.round(((e.clientX - r.left) / r.width) * 1000), Math.round(((e.clientY - r.top) / r.height) * 1000)];
+  };
+  const change = (fn) => {
+    setHist((h) => [...h.slice(-30), board]);
+    setBoard(fn);
+    setDirty(true);
+  };
+  const down = (e) => {
+    e.preventDefault();
+    cv.current.setPointerCapture?.(e.pointerId);
+    const [x, y] = pos(e);
+    if (tool === 'move') {
+      const t = [...board.tokens].reverse().find((k) => Math.abs(k.x - x) < 45 && Math.abs(k.y - y) < 45);
+      if (t) {
+        setHist((h) => [...h.slice(-30), board]);
+        drag.current = { token: t.t };
+      }
+      return;
+    }
+    if (tool === 'erase') {
+      const hit = board.strokes.findLastIndex((s) => {
+        for (let i = 0; i < s.p.length; i += 2) if (Math.hypot(s.p[i] - x, s.p[i + 1] - y) < 30) return true;
+        return false;
+      });
+      if (hit >= 0) change((b) => ({ ...b, strokes: b.strokes.filter((_, i) => i !== hit) }));
+      return;
+    }
+    if (points >= MAX_POINTS) {
+      flash?.('Tahta dolu – bazı çizgileri silin ya da yeni tahta açın', 'error');
+      return;
+    }
+    setHist((h) => [...h.slice(-30), board]);
+    drag.current = { stroke: { c: color, w: width, a: tool === 'arrow' ? 1 : 0, p: [x, y] } };
+  };
+  const move = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    const [x, y] = pos(e);
+    if (d.token) {
+      const nb = { ...board, tokens: board.tokens.map((t) => (t.t === d.token ? { ...t, x: Math.max(30, Math.min(970, x)), y: Math.max(30, Math.min(970, y)) } : t)) };
+      setBoard(nb);
+      setDirty(true);
+      return;
+    }
+    const p = d.stroke.p;
+    if (Math.hypot(p[p.length - 2] - x, p[p.length - 1] - y) < 7) return; // sadeleştir
+    p.push(x, y);
+    redraw({ ...board, strokes: [...board.strokes, d.stroke] });
+  };
+  const up = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (d?.stroke) {
+      setBoard((b) => ({ ...b, strokes: [...b.strokes, d.stroke] }));
+      setDirty(true);
+    } else redraw();
+  };
+  const undo = () => {
+    if (!hist.length) return;
+    setBoard(hist[hist.length - 1]);
+    setHist((h) => h.slice(0, -1));
+    setDirty(true);
+  };
+  const save = async () => {
+    const rec = { ...board, title: board.title.trim() || (board.matchNo ? `Maç ${board.matchNo}` : 'Taktik'), by, updatedAt: now(), createdAt: board.createdAt || now() };
+    if (JSON.stringify(rec).length > 30000) return flash?.('Tahta çok büyük – bazı çizgileri silin', 'error');
+    await onSave(rec);
+    setBoard(rec);
+    setDirty(false);
+    flash?.('Taktik tahtası kaydedildi ✓');
+  };
+  const open = (b) => {
+    if (dirty && !confirm('Kaydedilmemiş çizim silinsin mi?')) return;
+    setBoard({ ...b, strokes: b.strokes || [], tokens: b.tokens?.length ? b.tokens : TOKENS0.map((t) => ({ ...t })) });
+    setHist([]);
+    setDirty(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const fresh = () => {
+    if (dirty && !confirm('Kaydedilmemiş çizim silinsin mi?')) return;
+    setBoard(empty());
+    setHist([]);
+    setDirty(false);
+  };
+  const toolBtn = (id, label) => (
+    <button type="button" aria-pressed={tool === id} className={`min-h-[44px] rounded-xl px-2 text-sm font-bold ${tool === id ? 'bg-accent text-accent-fg' : 'bg-raised'}`} onClick={() => setTool(id)}>
+      {label}
+    </button>
+  );
+  const saved = boards.some((b) => b.id === board.id);
+
+  return (
+    <div className="grid gap-4">
+      <section className="card grid gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-lg font-bold">🎨 Taktik tahtası</h2>
+          <span className="text-xs text-muted">{saved ? (dirty ? '● kaydedilmedi' : '✓ kayıtlı') : 'yeni'}</span>
+        </div>
+        <div className="grid grid-cols-[1fr_6rem] gap-2">
+          <input className="input" placeholder="Başlık (örn. Q14 planı)" value={board.title} onChange={(e) => (setBoard({ ...board, title: e.target.value }), setDirty(true))} aria-label="Tahta başlığı" />
+          <input className="input" placeholder="Maç" value={board.matchNo || ''} onChange={(e) => (setBoard({ ...board, matchNo: e.target.value.toUpperCase().slice(0, 8) }), setDirty(true))} aria-label="Maç numarası" />
+        </div>
+        <div className="grid grid-cols-4 gap-1.5">
+          {toolBtn('pen', '✏️ Kalem')}
+          {toolBtn('arrow', '➜ Ok')}
+          {toolBtn('move', '🤖 Taşı')}
+          {toolBtn('erase', '🧽 Sil')}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {COLORS.map(([c, n]) => (
+            <button key={c} type="button" aria-label={n} aria-pressed={color === c} onClick={() => (setColor(c), tool === 'move' || tool === 'erase' ? setTool('pen') : null)} className={`h-9 w-9 rounded-full border-2 ${color === c ? 'border-fg ring-2 ring-fg' : 'border-line'}`} style={{ background: c }} />
+          ))}
+          <select className="input min-h-[40px] w-auto py-1 text-sm" value={width} onChange={(e) => setWidth(Number(e.target.value))} aria-label="Kalınlık">
+            <option value={5}>İnce</option>
+            <option value={8}>Orta</option>
+            <option value={14}>Kalın</option>
+          </select>
+        </div>
+        <div ref={wrap} className="w-full">
+          <canvas
+            ref={cv}
+            style={{ width: size, height: size, touchAction: 'none' }}
+            className="mx-auto block rounded-xl border border-line"
+            onPointerDown={down}
+            onPointerMove={move}
+            onPointerUp={up}
+            onPointerCancel={up}
+            aria-label="Saha çizim alanı"
+            role="img"
+          />
+        </div>
+        <p className="text-xs text-muted">{tool === 'move' ? 'Robot simgelerini (K1, K2, M1, M2) sürükleyin.' : tool === 'erase' ? 'Silmek istediğiniz çizgiye dokunun.' : 'Parmağınızla saha üstüne rota çizin.'} · {Math.round((points / MAX_POINTS) * 100)}% dolu</p>
+        <textarea className="input min-h-[64px]" placeholder="Plan notu (örn. K1 otonomda sol Garden, K2 savunma)" value={board.note || ''} onChange={(e) => (setBoard({ ...board, note: e.target.value }), setDirty(true))} aria-label="Plan notu" />
+        <div className="grid grid-cols-[1fr_1fr_2fr] gap-2">
+          <button type="button" className="btn-ghost" onClick={undo} disabled={!hist.length}>↶ Geri</button>
+          <button type="button" className="btn-ghost" onClick={() => confirm('Tüm çizimler silinsin mi?') && change((b) => ({ ...b, strokes: [], tokens: TOKENS0.map((t) => ({ ...t })) }))}>Temizle</button>
+          <button type="button" className="btn-primary" onClick={save}>💾 Kaydet ve paylaş</button>
+        </div>
+      </section>
+
+      <section className="card grid gap-2">
+        <div className="flex items-center justify-between">
+          <h3 className="font-bold">📚 Kayıtlı tahtalar ({boards.length})</h3>
+          <button type="button" className="btn-ghost min-h-[40px] px-3 text-sm" onClick={fresh}>➕ Yeni</button>
+        </div>
+        {!boards.length && <p className="text-sm text-muted">Henüz kayıtlı tahta yok. Çizip “Kaydet ve paylaş”a basınca ekipteki herkes görür.</p>}
+        {[...boards].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).map((b) => (
+          <div key={b.id} className={`flex items-center gap-2 rounded-xl p-2 ${b.id === board.id ? 'bg-accent/15' : 'bg-raised'}`}>
+            <button type="button" className="min-w-0 flex-1 text-left" onClick={() => open(b)}>
+              <div className="truncate font-semibold">{b.title}{b.matchNo ? ` · ${b.matchNo}` : ''}</div>
+              <div className="truncate text-xs text-muted">{b.by || '?'} · {ago(b.updatedAt)}{b.note ? ` · ${b.note}` : ''}</div>
+            </button>
+            <button type="button" className="min-h-[40px] px-2 text-muted" aria-label={`${b.title} sil`} onClick={() => confirm(`“${b.title}” silinsin mi?`) && (onDelete(b), b.id === board.id && setBoard(empty()))}>🗑</button>
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}
+
+/* ============================ 🔋 BATARYA ============================ */
+const BSTATUS = {
+  charged: { l: 'Dolu', tone: 'bg-ok text-black', icon: '🔋' },
+  charging: { l: 'Şarjda', tone: 'bg-warn text-black', icon: '🔌' },
+  used: { l: 'Boş', tone: 'bg-bad text-white', icon: '🪫' },
+  retired: { l: 'Kullanım dışı', tone: 'bg-muted text-bg', icon: '⛔' },
+};
+const LOW_V = 12.8; // dolu sayılan bataryada bunun altı uyarı (FTC 12V NiMH)
+
+export function Batteries({ batteries, onSave, onDelete, by, flash, nextMatch }) {
+  const [name, setName] = useState('');
+  const [useFor, setUseFor] = useState({});
+  const list = useMemo(() => {
+    const rank = { charged: 0, charging: 1, used: 2, retired: 3 };
+    return [...batteries].sort((a, b) => rank[a.status] - rank[b.status] || (a.chargedAt || '').localeCompare(b.chargedAt || '') || a.name.localeCompare(b.name));
+  }, [batteries]);
+  const ready = list.filter((b) => b.status === 'charged');
+  const pick = ready.find((b) => !(b.voltage && b.voltage < LOW_V)) || ready[0];
+
+  const update = async (b, patch, ev) => {
+    const log = ev ? [{ at: now(), by, ...ev }, ...(b.log || [])].slice(0, 40) : b.log || [];
+    await onSave({ ...b, ...patch, log, updatedAt: now() });
+  };
+  const add = async () => {
+    const n = name.trim().slice(0, 20);
+    if (!n) return;
+    if (batteries.some((b) => b.name.toLocaleLowerCase('tr') === n.toLocaleLowerCase('tr'))) return flash?.('Bu adda batarya var', 'error');
+    await onSave({ id: `bat:${rand()}`, kind: 'battery', name: n, status: 'charged', voltage: null, cycles: 0, chargedAt: now(), log: [{ at: now(), by, ev: 'added' }], createdAt: now(), updatedAt: now() });
+    setName('');
+  };
+  const EV = { used: 'maçta kullanıldı', charging: 'şarja takıldı', charged: 'doldu', added: 'eklendi', retired: 'kullanım dışı', volt: 'voltaj ölçüldü' };
+
+  return (
+    <div className="grid gap-4">
+      <section className="card grid gap-3">
+        <h2 className="text-lg font-bold">🔋 Batarya takibi</h2>
+        <div className="grid grid-cols-4 gap-2 text-center">
+          {Object.entries(BSTATUS).map(([k, s]) => (
+            <div key={k} className="rounded-xl bg-raised p-2">
+              <div className="text-2xl font-extrabold tabular-nums">{batteries.filter((b) => b.status === k).length}</div>
+              <div className="text-[11px] text-muted">{s.icon} {s.l}</div>
+            </div>
+          ))}
+        </div>
+        {batteries.length > 0 && (
+          <p className={`rounded-xl p-3 text-sm font-semibold ${pick ? 'bg-ok/15 text-ok' : 'bg-bad/15 text-bad'}`}>
+            {pick ? (
+              <>
+                ✅ Sıradaki maç{nextMatch ? ` (${nextMatch})` : ''} için önerilen: <b>{pick.name}</b>
+                {pick.voltage ? ` · ${pick.voltage} V` : ''} – en uzun süredir dolu bekleyen
+              </>
+            ) : (
+              '⚠ Dolu batarya yok! Hemen birini şarja takın.'
+            )}
+          </p>
+        )}
+        <div className="grid grid-cols-[1fr_auto] gap-2">
+          <input className="input" placeholder="Batarya adı (örn. B1, Sarı bant)" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} aria-label="Batarya adı" />
+          <button type="button" className="btn-primary px-4" onClick={add} disabled={!name.trim()}>➕ Ekle</button>
+        </div>
+      </section>
+
+      {list.map((b) => {
+        const s = BSTATUS[b.status] || BSTATUS.charged;
+        const low = b.status === 'charged' && b.voltage && b.voltage < LOW_V;
+        return (
+          <section key={b.id} className="card grid gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-2xl">{s.icon}</span>
+              <b className="min-w-0 flex-1 truncate text-lg">{b.name}</b>
+              <span className={`rounded-full px-3 py-1 text-xs font-bold ${s.tone}`}>{s.l}</span>
+            </div>
+            <div className="flex flex-wrap gap-x-3 text-xs text-muted">
+              <span>{b.cycles || 0} maç</span>
+              {b.chargedAt && b.status === 'charged' && <span>dolu: {ago(b.chargedAt)}</span>}
+              {b.lastMatch && <span>son maç: {b.lastMatch}</span>}
+              {b.voltage ? <span className={low ? 'font-bold text-bad' : ''}>{b.voltage} V{low ? ' ⚠ düşük' : ''}</span> : null}
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {b.status === 'charged' ? (
+                <>
+                  <input className="input min-h-[44px] py-1 text-sm" placeholder="Maç" value={useFor[b.id] || ''} onChange={(e) => setUseFor({ ...useFor, [b.id]: e.target.value.toUpperCase().slice(0, 8) })} aria-label={`${b.name} kullanılacağı maç`} />
+                  <button type="button" className="btn min-h-[44px] col-span-2 bg-accent text-sm text-accent-fg" onClick={() => update(b, { status: 'used', cycles: (b.cycles || 0) + 1, lastMatch: useFor[b.id] || null, usedAt: now() }, { ev: 'used', match: useFor[b.id] || null }).then(() => setUseFor({ ...useFor, [b.id]: '' }))}>
+                    🤖 Maçta kullanıldı
+                  </button>
+                </>
+              ) : b.status === 'used' ? (
+                <button type="button" className="btn min-h-[44px] col-span-3 bg-warn text-sm text-black" onClick={() => update(b, { status: 'charging', chargingAt: now() }, { ev: 'charging' })}>🔌 Şarja takıldı</button>
+              ) : b.status === 'charging' ? (
+                <button type="button" className="btn min-h-[44px] col-span-3 bg-ok text-sm text-black" onClick={() => update(b, { status: 'charged', chargedAt: now() }, { ev: 'charged' })}>
+                  ⚡ Şarj oldu{b.chargingAt ? ` (${ago(b.chargingAt)} takıldı)` : ''}
+                </button>
+              ) : (
+                <button type="button" className="btn min-h-[44px] col-span-3 bg-raised text-sm" onClick={() => update(b, { status: 'used' }, { ev: 'used' })}>↺ Tekrar kullanıma al</button>
+              )}
+            </div>
+            <details className="text-sm">
+              <summary className="cursor-pointer select-none text-xs text-muted">Voltaj, geçmiş, diğer</summary>
+              <div className="mt-2 grid gap-2">
+                <label className="flex items-center gap-2">
+                  <span className="text-xs text-muted">Voltaj (V)</span>
+                  <input
+                    className="input min-h-[40px] w-24 py-1"
+                    inputMode="decimal"
+                    defaultValue={b.voltage || ''}
+                    onBlur={(e) => {
+                      const v = Number(String(e.target.value).replace(',', '.'));
+                      if (v && v !== b.voltage && v > 5 && v < 20) update(b, { voltage: +v.toFixed(2) }, { ev: 'volt', v: +v.toFixed(2) });
+                    }}
+                    aria-label={`${b.name} voltaj`}
+                  />
+                </label>
+                <ul className="grid gap-0.5 text-xs">
+                  {(b.log || []).slice(0, 10).map((l, i) => (
+                    <li key={i} className="text-muted">
+                      {ago(l.at)} · {l.by || '?'} · {EV[l.ev] || l.ev}{l.match ? ` (${l.match})` : ''}{l.v ? ` ${l.v} V` : ''}
+                    </li>
+                  ))}
+                </ul>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" className="btn-ghost min-h-[40px] text-xs" onClick={() => update(b, { status: b.status === 'retired' ? 'used' : 'retired' }, { ev: 'retired' })}>
+                    {b.status === 'retired' ? '↺ Kullanıma al' : '⛔ Kullanım dışı'}
+                  </button>
+                  <button type="button" className="btn-ghost min-h-[40px] text-xs" onClick={() => confirm(`${b.name} silinsin mi?`) && onDelete(b)}>🗑 Sil</button>
+                </div>
+              </div>
+            </details>
+          </section>
+        );
+      })}
+      {!batteries.length && <p className="card text-sm text-muted">Bataryalarınızı ekleyin (ör. B1, B2…). Maçta kullanılan, şarjda olan ve dolu bataryaları tüm ekip anlık görür.</p>}
+    </div>
+  );
+}
+
+/* ============================ ✅ KONTROL LİSTESİ ============================ */
+export const CHECK_TEMPLATES = [
+  {
+    title: '🏁 Maç öncesi (sürücü ekibi)',
+    items: ['Dolu batarya takıldı', 'Batarya kablosu ve şalter sağlam', 'Driver Hub ve Control Hub açık, bağlı', 'Doğru otonom seçildi', 'Robot başlangıç konumunda ve boyut içinde', 'Gamepad’ler şarjlı ve bağlı', 'Önceden yüklenen parçalar yerinde', 'Takım işaretleri (numara/renk) doğru ittifakta'],
+  },
+  {
+    title: '🔧 Maç sonrası kontrol',
+    items: ['Batarya çıkarıldı ve şarja takıldı', 'Vidalar ve zip bağları kontrol edildi', 'Kablolar ve konnektörler sağlam', 'Tekerlekler ve intake temiz', 'Sorunlar ekibe bildirildi'],
+  },
+  {
+    title: '🧳 Turnuva çantası',
+    items: ['Yedek bataryalar ve şarj cihazları', 'Driver Hub, Control Hub, yedek kablolar', 'Gamepad’ler ve şarj kabloları', 'Alet çantası (alyan, tornavida, pense)', 'Yedek parçalar (dişli, kayış, vida)', 'Zip bağı ve bant', 'Uzatma kablosu / çoklu priz', 'Takım tişörtleri ve gözlükler', 'Mühendislik portfolyosu'],
+  },
+];
+
+export function Checklists({ lists, onSave, onDelete, by }) {
+  const [openId, setOpenId] = useState(null);
+  const [newItem, setNewItem] = useState({});
+  const sorted = useMemo(() => [...lists].sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')), [lists]);
+  const save = (l, items, extra = {}) => onSave({ ...l, ...extra, items, updatedAt: now() });
+  const create = async (tpl) => {
+    const id = `check:${rand()}`;
+    await onSave({ id, kind: 'check', title: tpl?.title || 'Yeni liste', items: (tpl?.items || []).map((text) => ({ id: rand(), text, done: false })), createdAt: now(), updatedAt: now() });
+    setOpenId(id);
+  };
+  const missing = CHECK_TEMPLATES.filter((t) => !lists.some((l) => l.title === t.title));
+
+  return (
+    <div className="grid gap-4">
+      <section className="card grid gap-2">
+        <h2 className="text-lg font-bold">✅ Kontrol listeleri</h2>
+        <p className="text-sm text-muted">Ekipçe ortak: biri işaretleyince herkes görür. Her maçtan önce “↺ Sıfırla” ile listeyi yeniden başlatın.</p>
+        <div className="flex flex-wrap gap-2">
+          {missing.map((t) => (
+            <button key={t.title} type="button" className="btn-ghost min-h-[40px] px-3 text-sm" onClick={() => create(t)}>➕ {t.title}</button>
+          ))}
+          <button type="button" className="btn-ghost min-h-[40px] px-3 text-sm" onClick={() => create(null)}>➕ Boş liste</button>
+        </div>
+      </section>
+      {sorted.map((l) => {
+        const done = l.items.filter((i) => i.done).length;
+        const pct = l.items.length ? Math.round((done / l.items.length) * 100) : 0;
+        const open = openId === l.id || sorted.length === 1;
+        return (
+          <section key={l.id} className="card grid gap-2">
+            <button type="button" className="flex items-center gap-2 text-left" onClick={() => setOpenId(open ? null : l.id)} aria-expanded={open}>
+              <b className="min-w-0 flex-1 truncate">{l.title}</b>
+              <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${pct === 100 ? 'bg-ok text-black' : 'bg-raised'}`}>{done}/{l.items.length}</span>
+              <span className="text-muted">{open ? '▴' : '▾'}</span>
+            </button>
+            <div className="h-2 overflow-hidden rounded-full bg-raised">
+              <div className={`h-full rounded-full ${pct === 100 ? 'bg-ok' : 'bg-accent'}`} style={{ width: `${pct}%` }} />
+            </div>
+            {open && (
+              <div className="grid gap-1.5">
+                {l.items.map((it) => (
+                  <div key={it.id} className="flex items-center gap-2 rounded-xl bg-raised px-2">
+                    <label className="flex min-h-[48px] min-w-0 flex-1 cursor-pointer items-center gap-3">
+                      <input
+                        type="checkbox"
+                        className="h-6 w-6 shrink-0 accent-[rgb(var(--accent))]"
+                        checked={it.done}
+                        onChange={() => save(l, l.items.map((x) => (x.id === it.id ? { ...x, done: !x.done, by: !x.done ? by : null, at: !x.done ? now() : null } : x)))}
+                      />
+                      <span className={`min-w-0 flex-1 ${it.done ? 'text-muted line-through' : ''}`}>
+                        {it.text}
+                        {it.done && it.by && <span className="block text-[11px] no-underline">✓ {it.by} · {ago(it.at)}</span>}
+                      </span>
+                    </label>
+                    <button type="button" className="min-h-[40px] px-1 text-muted" aria-label={`${it.text} sil`} onClick={() => save(l, l.items.filter((x) => x.id !== it.id))}>✕</button>
+                  </div>
+                ))}
+                <div className="grid grid-cols-[1fr_auto] gap-2">
+                  <input
+                    className="input min-h-[44px]"
+                    placeholder="Madde ekle"
+                    value={newItem[l.id] || ''}
+                    onChange={(e) => setNewItem({ ...newItem, [l.id]: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && (newItem[l.id] || '').trim()) {
+                        save(l, [...l.items, { id: rand(), text: newItem[l.id].trim().slice(0, 120), done: false }]);
+                        setNewItem({ ...newItem, [l.id]: '' });
+                      }
+                    }}
+                    aria-label={`${l.title} madde ekle`}
+                  />
+                  <button
+                    type="button"
+                    className="btn-primary px-4"
+                    disabled={!(newItem[l.id] || '').trim()}
+                    onClick={() => {
+                      save(l, [...l.items, { id: rand(), text: newItem[l.id].trim().slice(0, 120), done: false }]);
+                      setNewItem({ ...newItem, [l.id]: '' });
+                    }}
+                  >
+                    ➕
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button type="button" className="btn-ghost min-h-[40px] text-xs" onClick={() => save(l, l.items.map((x) => ({ ...x, done: false, by: null, at: null })))}>↺ Sıfırla</button>
+                  <button
+                    type="button"
+                    className="btn-ghost min-h-[40px] text-xs"
+                    onClick={() => {
+                      const t = prompt('Liste adı', l.title);
+                      if (t && t.trim()) save(l, l.items, { title: t.trim().slice(0, 60) });
+                    }}
+                  >
+                    ✏️ Ad
+                  </button>
+                  <button type="button" className="btn-ghost min-h-[40px] text-xs" onClick={() => confirm(`“${l.title}” silinsin mi?`) && onDelete(l)}>🗑 Sil</button>
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}

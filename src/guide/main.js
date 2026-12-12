@@ -40,9 +40,9 @@ const h = (tag, attrs = {}, ...kids) => {
 };
 
 /* ---------------- küçük telefon çizimleri ---------------- */
-const NAV = [['📝', 'Scout'], ['✅', 'Görevler'], ['📡', 'Sync / QR'], ['🏆', 'Takımlar'], ['🧠', 'Strateji']];
+const NAV = [['📝', 'Scout'], ['✅', 'Görevler'], ['📡', 'Sync / QR'], ['🛠', 'Ekip'], ['🏆', 'Takımlar'], ['🧠', 'Strateji']];
 const nav = (active) =>
-  h('div', { class: 'mt-auto grid grid-cols-5 gap-0.5 border-t border-line bg-bg p-1' },
+  h('div', { class: 'mt-auto grid grid-cols-6 gap-0.5 border-t border-line bg-bg p-1' },
     NAV.map(([i, l], n) =>
       h('div', { class: `flex flex-col items-center rounded-lg py-1 text-[8px] font-bold ${n === active ? 'bg-accent text-accent-fg' : 'text-muted'}` }, h('span', { class: 'text-sm leading-none' }, i), h('span', {}, l)),
     ));
@@ -95,12 +95,19 @@ const MOCKS = {
   teams: () => h('div', { class: 'flex flex-1 flex-col gap-1.5 p-2' },
     ...[['#37677', 'Qubitrobotics', 92], ['#25039', 'Golden Horn', 81], ['#19452', 'Robotistan', 74]].map(([n, t, s]) =>
       card(h('div', { class: 'flex items-center gap-2 text-[10px]' }, h('b', {}, n), h('span', { class: 'flex-1 truncate text-muted' }, t), h('b', { class: 'tabular-nums' }, s)), h('div', { class: 'mt-1 h-1.5 rounded-full bg-raised' }, h('div', { class: 'h-full rounded-full bg-accent', style: `width:${s}%` })))),
-    nav(3)),
+    nav(4)),
   strategy: () => h('div', { class: 'flex flex-1 flex-col gap-1.5 p-2' },
     h('div', { class: 'grid grid-cols-4 gap-1 rounded-xl bg-surface p-1' }, btn('📣', 'text-muted'), btn('📋', 'text-muted'), btn('🤝', 'bg-accent text-accent-fg'), btn('🎯', 'text-muted')),
     card(h('div', { class: 'text-xs font-bold' }, '🤝 İttifak Partneri Önerisi'), h('div', { class: 'mt-1 grid gap-1 text-[10px]' }, h('div', {}, '1. #25039 · uyum %91'), h('div', {}, '2. #19452 · uyum %84'))),
     card(lbl('Tahmin'), h('div', { class: 'flex h-3 overflow-hidden rounded-full' }, h('div', { class: 'bg-red-alliance', style: 'width:62%' }), h('div', { class: 'flex-1 bg-blue-alliance' }))),
-    nav(4)),
+    nav(5)),
+  crew: () => h('div', { class: 'flex flex-1 flex-col gap-1.5 p-2' },
+    h('div', { class: 'grid grid-cols-3 gap-1 rounded-xl bg-surface p-1' }, btn('🎨 Tahta', 'bg-accent text-accent-fg'), btn('🔋 Batarya', 'text-muted'), btn('✅ Liste', 'text-muted')),
+    h('div', { class: 'relative overflow-hidden rounded-xl' },
+      h('img', { src: './field.png', alt: '', class: 'block w-full' }),
+      route()),
+    card(h('div', { class: 'flex items-center gap-2 text-[10px]' }, h('span', {}, '🔋'), h('b', { class: 'flex-1' }, 'B3'), h('span', { class: 'rounded-full bg-ok px-2 font-bold text-black' }, 'Dolu'))),
+    nav(3)),
   stream: () => h('div', { class: 'flex flex-1 flex-col gap-1.5 p-2' },
     h('div', { class: 'relative grid h-24 place-items-center overflow-hidden rounded-xl bg-black text-3xl' }, '▶',
       h('div', { class: 'absolute inset-x-2 bottom-2 flex justify-between rounded bg-white/90 px-2 text-[10px] font-black text-black' }, h('span', { class: 'text-red-600' }, '91'), h('span', {}, 'Q33 · 0:00'), h('span', { class: 'text-blue-600' }, '57'))),
@@ -119,6 +126,13 @@ const MOCKS = {
     h('div', { class: 'grid grid-cols-4 gap-1' }, btn('🌑'), btn('🌙'), btn('⚡', 'bg-accent text-accent-fg'), btn('☀️')),
     card(lbl('Tek elle kullanım'), h('div', { class: 'grid grid-cols-2 gap-1' }, btn('🤚 Sol El'), btn('Sağ El ✋', 'bg-accent text-accent-fg'))),
     card(h('div', { class: 'flex items-center justify-between text-[10px] font-bold' }, h('span', {}, 'Ekranı uyanık tut'), h('span', { class: 'rounded-full bg-accent px-2 text-accent-fg' }, '✓')))),
+};
+/** Taktik tahtası çiziminde örnek rota ve robot simgeleri (SVG) */
+const route = () => {
+  const d = document.createElement('div');
+  d.className = 'absolute inset-0';
+  d.innerHTML = '<svg viewBox="0 0 100 100" class="h-full w-full"><path d="M18 86 C 22 60, 30 40, 26 22" stroke="#ef4444" stroke-width="2.4" fill="none" stroke-linecap="round"/><path d="M26 22 l-4 5 M26 22 l4 4" stroke="#ef4444" stroke-width="2.4" stroke-linecap="round"/><path d="M80 86 C 70 66, 62 54, 74 40" stroke="#3b82f6" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-dasharray="4 3"/><rect x="12" y="80" width="12" height="12" rx="3" fill="#ef4444" stroke="#000"/><rect x="74" y="80" width="12" height="12" rx="3" fill="#3b82f6" stroke="#000"/></svg>';
+  return d;
 };
 const phone = (kind) =>
   h('div', { class: 'phone mx-auto flex w-[220px] flex-col overflow-hidden rounded-[2rem] border-[6px] border-raised bg-bg shadow-2xl', 'aria-hidden': 'true' },

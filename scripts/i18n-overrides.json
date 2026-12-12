@@ -1,14 +1,55 @@
 {
-  "en": { "Görev": "Task", "Görevler": "Tasks", "✅ Görevler": "✅ Tasks", "Görevlerim": "My tasks" },
-  "de": { "Görev": "Aufgabe", "Görevler": "Aufgaben" },
-  "fr": { "Görev": "Tâche", "Görevler": "Tâches" },
-  "es": { "Görev": "Tarea", "Görevler": "Tareas" },
-  "it": { "Görev": "Compito", "Görevler": "Compiti" },
-  "pt": { "Görev": "Tarefa", "Görevler": "Tarefas" },
-  "nl": { "Görev": "Taak", "Görevler": "Taken" },
-  "ru": { "Görev": "Задача", "Görevler": "Задачи" },
-  "uk": { "Görev": "Завдання", "Görevler": "Завдання" },
-  "pl": { "Görev": "Zadanie", "Görevler": "Zadania" },
-  "ar": { "Görev": "مهمة", "Görevler": "المهام" },
-  "az": { "Görev": "Tapşırıq", "Görevler": "Tapşırıqlar" }
+  "en": {
+    "Görev": "Task",
+    "Görevler": "Tasks",
+    "✅ Görevler": "✅ Tasks",
+    "Görevlerim": "My tasks",
+    "Ekip araçları": "Team tools",
+    "Ekip": "Crew",
+    "🛠 Ekip": "🛠 Crew"
+  },
+  "de": {
+    "Görev": "Aufgabe",
+    "Görevler": "Aufgaben"
+  },
+  "fr": {
+    "Görev": "Tâche",
+    "Görevler": "Tâches"
+  },
+  "es": {
+    "Görev": "Tarea",
+    "Görevler": "Tareas"
+  },
+  "it": {
+    "Görev": "Compito",
+    "Görevler": "Compiti"
+  },
+  "pt": {
+    "Görev": "Tarefa",
+    "Görevler": "Tarefas"
+  },
+  "nl": {
+    "Görev": "Taak",
+    "Görevler": "Taken"
+  },
+  "ru": {
+    "Görev": "Задача",
+    "Görevler": "Задачи"
+  },
+  "uk": {
+    "Görev": "Завдання",
+    "Görevler": "Завдання"
+  },
+  "pl": {
+    "Görev": "Zadanie",
+    "Görevler": "Zadania"
+  },
+  "ar": {
+    "Görev": "مهمة",
+    "Görevler": "المهام"
+  },
+  "az": {
+    "Görev": "Tapşırıq",
+    "Görevler": "Tapşırıqlar"
+  }
 }

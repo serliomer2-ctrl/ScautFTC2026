@@ -48,6 +48,7 @@ import { StreamScout } from './components/StreamScout.jsx';
 import { ACCENTS, COLOR_TOKENS, DEFAULT_UI, FONTS, TEXT_SIZES, applyUi, rgbToHex } from './lib/uiPrefs.js';
 import { Arrange, Box, CustomProvider, DomCustomizer, EMPTY_CUSTOM, EditBar, PickLayer, sortByOrder, useUiEngine } from './lib/custom.jsx';
 import LangPicker from './components/LangPicker.jsx';
+import { Batteries, Checklists, StrategyBoard } from './components/TeamTools.jsx';
 import { sigName } from './lib/domCustom.js';
 import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
 import { LiveWatcher } from './components/LiveWatch.jsx';
@@ -72,6 +73,7 @@ const MAIN = [
   { id: 'scout', icon: '📝', label: 'Scout', subs: [['match', '⚡ Maç'], ['form', '📝 Detaylı'], ['pit', '🔧 Pit']] },
   { id: 'tasks', icon: '✅', label: 'Görevler', subs: [['tasks', 'Görevler']] },
   { id: 'sync', icon: '📡', label: 'Sync / QR', subs: [['list', 'Sync']] },
+  { id: 'crew', icon: '🛠', label: 'Ekip', subs: [['board', '🎨 Tahta'], ['battery', '🔋 Batarya'], ['checks', '✅ Liste']] },
   { id: 'teams', icon: '🏆', label: 'Takımlar', subs: [['teams', 'Takımlar']], master: true },
   { id: 'strategy', icon: '🧠', label: 'Strateji', subs: [['brief', '📣 Brifing'], ['picklist', '📋 Liste'], ['alliance', '🤝 İttifak'], ['draft', '🎯 Seçim'], ['predict', '🎲 Simül.'], ['report', '📄 Rapor'], ['stream', '📺 Yayın']], master: true },
 ];
@@ -338,6 +340,10 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   const onLeave = () => setShowSpaces((v) => !v);
   // Faz 6: mentör görevleri (oda kayıtlarında kind: 'task')
   const tasks = useMemo(() => allRecords.filter((r) => r.kind === 'task'), [allRecords]);
+  // 🛠 Ekip araçları: taktik tahtası, batarya, kontrol listesi
+  const boards = useMemo(() => allRecords.filter((r) => r.kind === 'board'), [allRecords]);
+  const batteries = useMemo(() => allRecords.filter((r) => r.kind === 'battery'), [allRecords]);
+  const checklists = useMemo(() => allRecords.filter((r) => r.kind === 'check'), [allRecords]);
   const pitRecords = useMemo(() => allRecords.filter((r) => r.kind === 'pit'), [allRecords]);
   const streamRecs = useMemo(() => allRecords.filter((r) => r.kind === 'stream' && !r.deleted), [allRecords]);
   const pitByTeam = useMemo(() => Object.fromEntries(pitRecords.map((r) => [String(r.team?.number), r])), [pitRecords]);
@@ -730,6 +736,14 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
     await pushRecord({ ...t, roomId: session.roomId, scouter: auth.adSoyad });
     runSync();
   }
+  async function saveTool(r) {
+    await pushRecord({ ...r, roomId: session.roomId, updatedAt: r.updatedAt || new Date().toISOString() });
+    runSync();
+  }
+  async function deleteTool(r) {
+    await pushRecord({ id: r.id, kind: r.kind, title: r.title || r.name, roomId: session.roomId, deleted: true, updatedAt: new Date().toISOString() });
+    runSync();
+  }
   async function deleteTask(t) {
     await pushRecord({ id: t.id, roomId: session.roomId, deleted: true, updatedAt: new Date().toISOString() });
     runSync();
@@ -1059,6 +1073,10 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
             flash={flash}
           />
         )}
+
+        {tab === 'board' && <StrategyBoard boards={boards} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} flash={flash} />}
+        {tab === 'battery' && <Batteries batteries={batteries} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} flash={flash} />}
+        {tab === 'checks' && <Checklists lists={checklists} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} />}
 
         {tab === 'pit' && (
           <PitScouting
