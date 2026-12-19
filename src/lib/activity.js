@@ -65,6 +65,12 @@ export function describe(prev, next) {
   if (kind === 'debrief') return prev ? null : `${next.matchNo} maç değerlendirmesini ekledi`;
   if (kind === 'announce') return prev ? null : `${next.urgent ? '🚨 acil ' : ''}duyuru yaptı: “${String(next.text || '').slice(0, 60)}”`;
   if (kind === 'judgeqa') return prev ? null : 'bir jüri sorusunu cevapladı';
+  if (kind === 'plan') return prev ? (next.done && !prev.done ? `“${next.title}” plan maddesini tamamladı` : null) : `📅 plana ekledi: “${next.title}”`;
+  if (kind === 'part') {
+    if (!prev) return `📦 ${next.name} parçasını ekledi`;
+    if ((next.qty || 0) <= (next.min || 0) && (prev.qty || 0) > (prev.min || 0)) return `⚠ ${next.name} azaldı (${next.qty} kaldı)`;
+    return null;
+  }
   if (kind === 'board') return `“${next.title || 'Taktik'}” taktik tahtasını ${prev ? 'güncelledi' : 'paylaştı'}`;
   if (kind === 'battery') {
     const ev = { used: 'maçta kullandı', charging: 'şarja taktı', charged: 'doldu olarak işaretledi', retired: 'kullanım dışı bıraktı' }[next.status];

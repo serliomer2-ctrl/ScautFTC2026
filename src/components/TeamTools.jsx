@@ -1038,3 +1038,255 @@ export function JudgePrep({ answers, onSave, by }) {
     </div>
   );
 }
+
+/* ============================ 📅 GÜN PLANI ============================ */
+const PLAN_KINDS = [
+  ['inspect', '🔍', 'Teknik kontrol'],
+  ['judge', '🎤', 'Jüri mülakatı'],
+  ['ceremony', '🎉', 'Tören'],
+  ['meal', '🍽', 'Yemek / mola'],
+  ['meeting', '👥', 'Takım toplantısı'],
+  ['other', '📌', 'Diğer'],
+];
+const kindIcon = (k) => (PLAN_KINDS.find((x) => x[0] === k) || PLAN_KINDS[5])[1];
+const hm = (iso) => {
+  try {
+    return new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+};
+const localInput = (d) => {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const untilText = (ms) => {
+  const m = Math.round(ms / 60000);
+  if (m <= 0) return 'şimdi';
+  return m >= 60 ? `${Math.floor(m / 60)} sa ${m % 60} dk sonra` : `${m} dk sonra`;
+};
+/** Bizim takımın FTCScout programındaki maçları (önbellekten, internetsiz de) */
+export function ourMatches(ev, myTeam) {
+  if (!ev?.matches || !myTeam) return [];
+  return ev.matches
+    .filter((m) => m.time && [...m.red.teams, ...m.blue.teams].includes(String(myTeam)))
+    .map((m) => ({ id: `m:${m.key}`, fromFtc: true, title: `${m.label} maçı`, kind: 'match', at: m.time, side: m.red.teams.includes(String(myTeam)) ? 'red' : 'blue', played: m.played, m }));
+}
+/** Plan + maçlar, zamana göre */
+export function planTimeline(items, ev, myTeam) {
+  return [...items.filter((i) => i.at), ...ourMatches(ev, myTeam)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+export function DayPlan({ items, onSave, onDelete, by, ev, myTeam }) {
+  const blank = () => ({ title: '', kind: 'inspect', at: localInput(new Date(Date.now() + 30 * 60000)), place: '', who: '' });
+  const [f, setF] = useState(blank);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 30000);
+    return () => clearInterval(t);
+  }, []);
+  const now = Date.now();
+  const list = planTimeline(items, ev, myTeam);
+  const next = list.find((x) => Date.parse(x.at) > now - 10 * 60000 && !x.done && !x.played);
+  const add = async () => {
+    if (!f.title.trim() || !f.at) return;
+    await onSave({ id: `plan:${rand()}`, kind: 'plan', pkind: f.kind, title: f.title.trim().slice(0, 80), at: new Date(f.at).toISOString(), place: f.place.trim().slice(0, 60), who: f.who.trim().slice(0, 80), done: false, by, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    setF(blank());
+  };
+  // günlere ayır (bugünden önceki günler katlanır)
+  const today0 = new Date(new Date().toDateString()).getTime();
+  const [showPast, setShowPast] = useState(false);
+  const pastCount = list.filter((x) => Date.parse(x.at) < today0).length;
+  const days = [];
+  for (const x of list.filter((y) => showPast || Date.parse(y.at) >= today0)) {
+    const d = new Date(x.at).toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (!days.length || days[days.length - 1][0] !== d) days.push([d, []]);
+    days[days.length - 1][1].push(x);
+  }
+  return (
+    <div className="grid gap-4">
+      <section className="card grid gap-3">
+        <h2 className="text-lg font-bold">📅 Gün planı</h2>
+        {next ? (
+          <div className={`rounded-2xl border-2 p-3 ${next.kind === 'match' ? (next.side === 'red' ? 'border-red-alliance' : 'border-blue-alliance') : 'border-accent'}`}>
+            <div className="text-xs font-bold text-muted">SIRADAKİ</div>
+            <div className="text-xl font-extrabold">{next.kind === 'match' ? '🤖' : kindIcon(next.pkind)} {next.title}</div>
+            <div className="text-sm">{hm(next.at)} · <b>{untilText(Date.parse(next.at) - now)}</b>{next.place ? ` · 📍 ${next.place}` : ''}{next.who ? ` · 👥 ${next.who}` : ''}{next.side ? ` · ${next.side === 'red' ? 'Kırmızı' : 'Mavi'} ittifak` : ''}</div>
+          </div>
+        ) : (
+          <p className="text-sm text-muted">Yaklaşan bir şey yok. Aşağıdan ekleyin; FTCScout’ta program varsa maçlarımız da kendiliğinden görünür.</p>
+        )}
+        <input className="input" placeholder="Ne? (örn. Teknik kontrol, jüri mülakatı)" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} aria-label="Plan başlığı" />
+        <div className="flex flex-wrap gap-1">
+          {PLAN_KINDS.map(([k, i, l]) => (
+            <button key={k} type="button" aria-pressed={f.kind === k} className={`min-h-[40px] rounded-xl px-2 text-xs font-bold ${f.kind === k ? 'bg-accent text-accent-fg' : 'bg-raised'}`} onClick={() => setF({ ...f, kind: k, title: f.title || l })}>{i} {l}</button>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <input type="datetime-local" className="input" value={f.at} onChange={(e) => setF({ ...f, at: e.target.value })} aria-label="Zaman" />
+          <input className="input" placeholder="Yer (örn. Pit alanı)" value={f.place} onChange={(e) => setF({ ...f, place: e.target.value })} aria-label="Yer" />
+        </div>
+        <input className="input" placeholder="Kim gidecek? (isteğe bağlı)" value={f.who} onChange={(e) => setF({ ...f, who: e.target.value })} aria-label="Kimler" />
+        <button type="button" className="btn-primary" onClick={add} disabled={!f.title.trim() || !f.at}>➕ Plana ekle</button>
+        <p className="text-xs text-muted">Her plan maddesinden 10 dakika önce ekipteki herkese hatırlatma çıkar.</p>
+      </section>
+      {pastCount > 0 && (
+        <button type="button" className="btn-ghost min-h-[40px] text-sm" onClick={() => setShowPast(!showPast)}>
+          {showPast ? 'Geçmiş günleri gizle' : `Geçmiş günleri göster (${pastCount})`}
+        </button>
+      )}
+      {days.map(([d, xs]) => (
+        <section key={d} className="card grid gap-1.5">
+          <h3 className="font-bold capitalize">{d}</h3>
+          {xs.map((x) => {
+            const t = Date.parse(x.at);
+            const past = x.done || x.played || t < now - 15 * 60000;
+            const isNext = next && next.id === x.id;
+            return (
+              <div key={x.id} className={`flex items-center gap-2 rounded-xl p-2 ${isNext ? 'bg-accent/15' : 'bg-raised'} ${past ? 'opacity-55' : ''}`}>
+                <span className="w-14 shrink-0 text-sm font-extrabold tabular-nums">{hm(x.at)}</span>
+                <span className="text-xl">{x.kind === 'match' ? '🤖' : kindIcon(x.pkind)}</span>
+                <div className="min-w-0 flex-1">
+                  <div className={`truncate font-semibold ${x.done ? 'line-through' : ''}`}>{x.title}{x.kind === 'match' && <span className={`ml-1 text-xs ${x.side === 'red' ? 'text-red-alliance' : 'text-blue-alliance'}`}>{x.side === 'red' ? 'Kırmızı' : 'Mavi'}</span>}</div>
+                  <div className="truncate text-xs text-muted">{[x.place && `📍 ${x.place}`, x.who && `👥 ${x.who}`, x.fromFtc && 'FTCScout', !past && untilText(t - now)].filter(Boolean).join(' · ')}</div>
+                </div>
+                {!x.fromFtc && (
+                  <>
+                    <button type="button" className="min-h-[40px] px-1 text-lg" aria-label={`${x.title} ${x.done ? 'geri al' : 'tamamlandı'}`} onClick={() => onSave({ ...x, done: !x.done, updatedAt: new Date().toISOString() })}>{x.done ? '↺' : '✅'}</button>
+                    <button type="button" className="min-h-[40px] px-1 text-muted" aria-label={`${x.title} sil`} onClick={() => confirm(`“${x.title}” plandan silinsin mi?`) && onDelete(x)}>🗑</button>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** Uygulama açıkken plan maddelerinden 10 dk önce hatırlatır (her cihaz kendisi; bir kez) */
+const WARNED_PLAN = 'bb2.plan.warned';
+export function PlanReminder({ items, flash }) {
+  useEffect(() => {
+    const check = () => {
+      let warned = [];
+      try {
+        warned = JSON.parse(localStorage.getItem(WARNED_PLAN)) || [];
+      } catch { /* yok */ }
+      const now = Date.now();
+      for (const x of items) {
+        if (!x.at || x.done) continue;
+        const ms = Date.parse(x.at) - now;
+        if (ms > 0 && ms <= 10 * 60000 && !warned.includes(x.id)) {
+          const msg = `⏰ ${Math.max(1, Math.round(ms / 60000))} dk sonra: ${x.title}${x.place ? ` (${x.place})` : ''}`;
+          flash?.(msg);
+          try {
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.visibilityState !== 'visible') new Notification('Biobuzz Scout', { body: msg });
+          } catch { /* desteklenmiyor */ }
+          warned.push(x.id);
+        }
+      }
+      try {
+        localStorage.setItem(WARNED_PLAN, JSON.stringify(warned.slice(-200)));
+      } catch { /* yok */ }
+    };
+    check();
+    const t = setInterval(check, 30000);
+    return () => clearInterval(t);
+  }, [items, flash]);
+  return null;
+}
+
+/** Her ekranın üstünde: bizim sıradaki maçımıza 60 dk'dan az kaldıysa geri sayım */
+export function NextMatchPill({ ev, myTeam, onOpen }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const now = Date.now();
+  const m = ourMatches(ev, myTeam).find((x) => !x.played && Date.parse(x.at) > now - 5 * 60000);
+  if (!m) return null;
+  const ms = Date.parse(m.at) - now;
+  if (ms > 60 * 60000) return null;
+  const s = Math.max(0, Math.round(ms / 1000));
+  const txt = s === 0 ? 'şimdi' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const partner = (m.side === 'red' ? m.m.red.teams : m.m.blue.teams).filter((t) => t !== String(myTeam));
+  const opp = m.side === 'red' ? m.m.blue.teams : m.m.red.teams;
+  return (
+    <button type="button" onClick={onOpen} className={`mt-3 flex w-full items-center gap-3 rounded-2xl border-2 p-2 text-left ${m.side === 'red' ? 'border-red-alliance bg-red-alliance/10' : 'border-blue-alliance bg-blue-alliance/10'} ${ms < 10 * 60000 ? 'animate-pulse' : ''}`}>
+      <span className="text-2xl">⏰</span>
+      <span className="min-w-0 flex-1 text-sm">
+        <b>{m.m.label}</b> · {m.side === 'red' ? 'Kırmızı' : 'Mavi'}
+        <span className="block truncate text-xs text-muted">partner #{partner.join(', #') || '—'} · rakip #{opp.join(', #')}</span>
+      </span>
+      <span className="text-2xl font-black tabular-nums">{txt}</span>
+    </button>
+  );
+}
+
+/* ============================ 📦 YEDEK PARÇA ============================ */
+export function Parts({ parts, onSave, onDelete, by }) {
+  const [f, setF] = useState({ name: '', qty: 1, min: 1, place: '' });
+  const [q, setQ] = useState('');
+  const list = useMemo(
+    () =>
+      [...parts]
+        .filter((p) => !q.trim() || `${p.name} ${p.place || ''}`.toLocaleLowerCase('tr').includes(q.trim().toLocaleLowerCase('tr')))
+        .sort((a, b) => Number(b.qty <= (b.min || 0)) - Number(a.qty <= (a.min || 0)) || a.name.localeCompare(b.name, 'tr')),
+    [parts, q],
+  );
+  const low = parts.filter((p) => p.qty <= (p.min || 0));
+  const add = async () => {
+    const name = f.name.trim().slice(0, 60);
+    if (!name) return;
+    const ex = parts.find((p) => p.name.toLocaleLowerCase('tr') === name.toLocaleLowerCase('tr'));
+    if (ex) return change(ex, Number(f.qty) || 1, 'eklendi');
+    await onSave({ id: `part:${rand()}`, kind: 'part', name, qty: Math.max(0, Number(f.qty) || 0), min: Math.max(0, Number(f.min) || 0), place: f.place.trim().slice(0, 40), log: [{ at: new Date().toISOString(), by, d: Number(f.qty) || 0 }], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    setF({ name: '', qty: 1, min: 1, place: '' });
+  };
+  const change = (p, d) => onSave({ ...p, qty: Math.max(0, (p.qty || 0) + d), log: [{ at: new Date().toISOString(), by, d }, ...(p.log || [])].slice(0, 30), updatedAt: new Date().toISOString() });
+  return (
+    <div className="grid gap-4">
+      <section className="card grid gap-3">
+        <h2 className="text-lg font-bold">📦 Yedek parça</h2>
+        {low.length > 0 ? (
+          <p className="rounded-xl bg-bad/15 p-2 text-sm font-semibold text-bad">⚠ Azalan: {low.map((p) => `${p.name} (${p.qty})`).join(', ')}</p>
+        ) : parts.length > 0 ? (
+          <p className="rounded-xl bg-ok/15 p-2 text-sm font-semibold text-ok">✓ Bütün parçalar yeterli</p>
+        ) : null}
+        <input className="input" placeholder="Parça (örn. Mecanum teker, 5203 motor, M4 vida)" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} aria-label="Parça adı" />
+        <div className="grid grid-cols-3 gap-2">
+          <label className="grid gap-0.5 text-xs text-muted">Adet<input className="input" inputMode="numeric" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value.replace(/\D/g, '').slice(0, 4) })} aria-label="Adet" /></label>
+          <label className="grid gap-0.5 text-xs text-muted">En az<input className="input" inputMode="numeric" value={f.min} onChange={(e) => setF({ ...f, min: e.target.value.replace(/\D/g, '').slice(0, 4) })} aria-label="En az adet" /></label>
+          <label className="grid gap-0.5 text-xs text-muted">Yer<input className="input" placeholder="Kutu 2" value={f.place} onChange={(e) => setF({ ...f, place: e.target.value })} aria-label="Parçanın yeri" /></label>
+        </div>
+        <button type="button" className="btn-primary" onClick={add} disabled={!f.name.trim()}>➕ Ekle</button>
+      </section>
+      {parts.length > 4 && <input className="input" placeholder="🔍 Parça ara" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Parça ara" />}
+      {list.map((p) => {
+        const isLow = p.qty <= (p.min || 0);
+        const last = (p.log || [])[0];
+        return (
+          <section key={p.id} className={`card grid gap-2 ${isLow ? 'border-2 border-bad' : ''}`}>
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <b className="block truncate">{p.name}</b>
+                <span className="text-xs text-muted">{p.place ? `📍 ${p.place} · ` : ''}en az {p.min || 0}{last ? ` · ${last.by || '?'} ${last.d > 0 ? `+${last.d}` : last.d} ${ago(last.at)}` : ''}</span>
+              </div>
+              <span className={`text-3xl font-black tabular-nums ${isLow ? 'text-bad' : ''}`}>{p.qty}</span>
+            </div>
+            <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+              <button type="button" className="btn min-h-[44px] bg-raised text-sm" disabled={!p.qty} onClick={() => change(p, -1)} aria-label={`${p.name} bir tane aldım`}>➖ Aldım</button>
+              <button type="button" className="btn min-h-[44px] bg-raised text-sm" onClick={() => change(p, 1)} aria-label={`${p.name} bir tane koydum`}>➕ Koydum</button>
+              <button type="button" className="min-h-[44px] px-2 text-muted" aria-label={`${p.name} sil`} onClick={() => confirm(`${p.name} listeden silinsin mi?`) && onDelete(p)}>🗑</button>
+            </div>
+            {isLow && <p className="text-xs font-semibold text-bad">⚠ Azaldı{p.qty === 0 ? ' – hiç kalmadı' : ''}</p>}
+          </section>
+        );
+      })}
+      {!parts.length && <p className="card text-sm text-muted">Turnuvaya götürdüğünüz yedek parçaları ekleyin. Biri aldıkça adet düşer; azalan parça kırmızıya döner ve herkes görür.</p>}
+    </div>
+  );
+}

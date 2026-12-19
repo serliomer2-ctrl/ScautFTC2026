@@ -37,7 +37,7 @@ import { ActivityPanel, ActivityToasts } from './components/Activity.jsx';
 import { activityRecord, createCoalescer, describe, RECENT_MS } from './lib/activity.js';
 import { loadCache, pullOnly, subscribe as subscribeStore } from './lib/store.js';
 import { taskProgress } from './lib/tasks.js';
-import { cachedEvent } from './lib/ftcscout.js';
+import { cachedEvent, lastEventPref } from './lib/ftcscout.js';
 import { exportPitCSV } from './lib/exportExtra.js';
 import { DEFAULT_SCORING, PROXY_URL, SHOW_SYNC_SETTINGS, SYNC_INTERVAL_MS } from './config.js';
 import { emptyRecord, migrate, validate } from './schema.js';
@@ -49,7 +49,7 @@ import { ACCENTS, COLOR_TOKENS, DEFAULT_UI, FONTS, TEXT_SIZES, applyUi, rgbToHex
 import { Arrange, Box, CustomProvider, DomCustomizer, EMPTY_CUSTOM, EditBar, PickLayer, sortByOrder, useUiEngine } from './lib/custom.jsx';
 import LangPicker from './components/LangPicker.jsx';
 import FtcLive from './components/FtcLive.jsx';
-import { AnnouncementBanner, Announcements, Batteries, Checklists, Debriefs, IssueLog, JudgePrep, StrategyBoard, openCritical } from './components/TeamTools.jsx';
+import { AnnouncementBanner, Announcements, Batteries, Checklists, DayPlan, Debriefs, IssueLog, JudgePrep, NextMatchPill, Parts, PlanReminder, StrategyBoard, openCritical } from './components/TeamTools.jsx';
 import { sigName } from './lib/domCustom.js';
 import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
 import { LiveWatcher } from './components/LiveWatch.jsx';
@@ -74,7 +74,7 @@ const MAIN = [
   { id: 'scout', icon: '📝', label: 'Scout', subs: [['match', '⚡ Maç'], ['form', '📝 Detaylı'], ['pit', '🔧 Pit']] },
   { id: 'tasks', icon: '✅', label: 'Görevler', subs: [['tasks', 'Görevler']] },
   { id: 'sync', icon: '📡', label: 'Sync / QR', subs: [['list', 'Sync']] },
-  { id: 'crew', icon: '🛠', label: 'Ekip', subs: [['board', '🎨 Tahta'], ['battery', '🔋 Batarya'], ['checks', '✅ Liste'], ['issues', '🔧 Arıza'], ['debrief', '📒 Değerl.'], ['news', '📣 Duyuru'], ['judge', '🎤 Jüri']] },
+  { id: 'crew', icon: '🛠', label: 'Ekip', subs: [['board', '🎨 Tahta'], ['battery', '🔋 Batarya'], ['checks', '✅ Liste'], ['issues', '🔧 Arıza'], ['debrief', '📒 Değerl.'], ['news', '📣 Duyuru'], ['judge', '🎤 Jüri'], ['plan', '📅 Plan'], ['parts', '📦 Parça']] },
   { id: 'teams', icon: '🏆', label: 'Takımlar', subs: [['teams', 'Takımlar']], master: true },
   { id: 'strategy', icon: '🧠', label: 'Strateji', subs: [['brief', '📣 Brifing'], ['picklist', '📋 Liste'], ['alliance', '🤝 İttifak'], ['draft', '🎯 Seçim'], ['predict', '🎲 Simül.'], ['report', '📄 Rapor'], ['stream', '📺 Yayın']], master: true },
 ];
@@ -350,6 +350,18 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   const critical = openCritical(issues);
   const announcements = useMemo(() => allRecords.filter((r) => r.kind === 'announce'), [allRecords]);
   const judgeAnswers = useMemo(() => allRecords.filter((r) => r.kind === 'judgeqa'), [allRecords]);
+  const planItems = useMemo(() => allRecords.filter((r) => r.kind === 'plan'), [allRecords]);
+  const parts = useMemo(() => allRecords.filter((r) => r.kind === 'part'), [allRecords]);
+  // FTCScout etkinliği (Simül./Yayın'da en son yüklenen; önbellekten, internetsiz de)
+  const [ftcEv, setFtcEv] = useState(() => {
+    const l = lastEventPref();
+    return l.code ? cachedEvent(l.season, l.code) : null;
+  });
+  useEffect(() => {
+    const on = (e) => e.detail && setFtcEv(e.detail);
+    window.addEventListener('bb-ftc-event', on);
+    return () => window.removeEventListener('bb-ftc-event', on);
+  }, []);
   const pitRecords = useMemo(() => allRecords.filter((r) => r.kind === 'pit'), [allRecords]);
   const streamRecs = useMemo(() => allRecords.filter((r) => r.kind === 'stream' && !r.deleted), [allRecords]);
   const pitByTeam = useMemo(() => Object.fromEntries(pitRecords.map((r) => [String(r.team?.number), r])), [pitRecords]);
@@ -980,6 +992,8 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
         <p className="mt-3 rounded-xl bg-bad/15 p-3 text-sm text-bad">{undecryptable} kayıt çözülemedi (farklı anahtarla şifrelenmiş).</p>
       )}
 
+      <PlanReminder items={planItems} flash={flash} />
+      {!mm?.active && <NextMatchPill ev={ftcEv} myTeam={prefs.myTeam} onOpen={() => (setTab('plan'), window.scrollTo({ top: 0 }))} />}
       {tab !== 'news' && <AnnouncementBanner key={announcements.length} items={announcements} by={auth.adSoyad} onOpen={() => (setTab('news'), window.scrollTo({ top: 0 }))} />}
 
       <main className="mt-4">
@@ -1089,6 +1103,8 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
         {tab === 'debrief' && <Debriefs items={debriefs} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} />}
         {tab === 'news' && <Announcements items={announcements} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} />}
         {tab === 'judge' && <JudgePrep answers={judgeAnswers} onSave={saveTool} by={auth.adSoyad} />}
+        {tab === 'plan' && <DayPlan items={planItems} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} ev={ftcEv} myTeam={prefs.myTeam} />}
+        {tab === 'parts' && <Parts parts={parts} onSave={saveTool} onDelete={deleteTool} by={auth.adSoyad} />}
 
         {tab === 'pit' && (
           <PitScouting
