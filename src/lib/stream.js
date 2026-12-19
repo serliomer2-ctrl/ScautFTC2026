@@ -127,13 +127,63 @@ export function prepRegion(frame, r) {
 }
 
 let workerP = null;
-/** Tesseract'ı ilk kullanımda yükler (dosyalar uygulamanın kendi sitesinden: public/ocr, scripts/copy-ocr.mjs) */
-export function ocrWorker() {
+const TESS = '5.1.1';
+const CDN = {
+  worker: `https://cdn.jsdelivr.net/npm/tesseract.js@${TESS}/dist/worker.min.js`,
+  core: `https://cdn.jsdelivr.net/npm/tesseract.js-core@${TESS}`,
+  lang: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int',
+};
+/** Bir dosyanın gerçekten JavaScript olarak geldiğini sınar (ara katman HTML sayfası döndürürse yakalar) */
+async function probe(u, kind = 'js') {
+  try {
+    const r = await fetch(u, { cache: 'no-store' });
+    const ct = r.headers.get('content-type') || '?';
+    if (!r.ok) return `HTTP ${r.status}`;
+    if (kind === 'js' && !/javascript|ecmascript/i.test(ct)) return `beklenmeyen dosya türü (${ct})`;
+    return null;
+  } catch (e) {
+    return e.message || String(e);
+  }
+}
+const withTimeout = (p, ms, what) =>
+  Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${what}: ${ms / 1000} sn içinde yüklenmedi`)), ms))]);
+
+/**
+ * Tesseract'ı ilk kullanımda yükler. Sırayla dener:
+ *  1) uygulamanın kendi sitesi (public/ocr, scripts/copy-ocr.mjs), işçi doğrudan
+ *  2) kendi site, blob işçisi (eski yöntem)
+ *  3) jsDelivr CDN (salonda site dosyası engelleniyorsa)
+ * Hepsi olmazsa her denemenin sebebini birlikte bildirir.
+ */
+export function ocrWorker(onStatus) {
   if (!workerP)
     workerP = (async () => {
       const { createWorker } = await import('tesseract.js');
       const base = new URL(`${import.meta.env.BASE_URL || '/'}ocr`, location.href).href;
-      return createWorker('eng', 1, { workerPath: `${base}/worker.min.js`, corePath: base, langPath: base, gzip: true });
+      const site = { workerPath: `${base}/worker.min.js`, corePath: base, langPath: base, gzip: true };
+      const tries = [
+        ['uygulama sitesi', { ...site, workerBlobURL: false }, `${base}/worker.min.js`],
+        ['uygulama sitesi (blob)', { ...site, workerBlobURL: true }, null],
+        ['CDN', { workerPath: CDN.worker, corePath: CDN.core, langPath: CDN.lang, gzip: true, workerBlobURL: true }, CDN.worker],
+      ];
+      const why = [];
+      for (const [name, opts, check] of tries) {
+        if (check) {
+          const bad = await probe(check);
+          if (bad) {
+            why.push(`${name}: ${bad}`);
+            continue;
+          }
+        }
+        onStatus?.(`OCR yükleniyor (${name})…`);
+        try {
+          const w = await withTimeout(createWorker('eng', 1, { ...opts, errorHandler: (e) => console.warn('OCR', e) }), 60000, name);
+          return w;
+        } catch (e) {
+          why.push(`${name}: ${e?.message || e}`);
+        }
+      }
+      throw new Error(`OCR yüklenemedi – ${why.join(' · ')}. Sayfayı yenileyip tekrar deneyin; sürerse tarayıcı eklentilerini (reklam engelleyici) kapatın ya da başka bir ağ deneyin.`);
     })().catch((e) => {
       workerP = null;
       throw e;
