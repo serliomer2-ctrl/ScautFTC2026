@@ -139,13 +139,18 @@ export async function register({ adSoyad, login, password }) {
 }
 
 export async function login({ login, password }) {
+  let pullErr = null;
   try {
     await pullOnly();
-  } catch { /* çevrimdışı: önbellek */ }
+  } catch (e) {
+    pullErr = e; // çevrimdışı ya da sunucu reddetti: önbellek kullanılır
+  }
   const id = await userIdOf(login);
   const item0 = latestItem(USERS_ROOM, id);
   const item = item0?.deleted ? null : item0;
   if (!item && normLogin(login) === ADMIN_LOGIN && password === ADMIN_INITIAL) return bootstrapAdmin(id);
+  // Hesap bulunamadıysa ve sunucuya da ulaşılamadıysa asıl sebebi göster (hesap aslında sunucuda olabilir)
+  if (!item && pullErr) throw new Error(`Sunucuya ulaşılamadı, hesaplar alınamadı: ${pullErr.message || pullErr}`);
   if (!item) throw new Error(navigator.onLine ? 'Kullanıcı bulunamadı' : 'Kullanıcı bulunamadı (ilk girişte internet gerekli)');
   if (item.banned) throw new Error(`Hesabınız engellendi${item.banReason ? ` – ${item.banReason}` : ''}`);
   const key = await unlockRoom(item, password);
