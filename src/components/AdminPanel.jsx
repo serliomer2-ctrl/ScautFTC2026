@@ -267,6 +267,32 @@ export default function AdminPanel({ auth, onAuth, onPick, onClose }) {
       {tab === 'spaces' && (
         <section className="grid gap-2">
           <p className="text-xs text-muted">Gir: alana mentör/yönetici yetkisiyle girersiniz (üye listesinde görünmezsiniz). Sil: alanı ve tüm kayıtlarını herkes için kaldırır.</p>
+          {(() => {
+            const priv = spaces.filter((x) => x.kind !== 'public');
+            const withCode = priv.filter((x) => x.code);
+            const missing = priv.filter((x) => !x.code);
+            const all = withCode.map((x) => `${x.name}: ${x.code}`).join('\n');
+            return (
+              <div className="grid gap-2 rounded-2xl border-2 border-accent bg-accent/10 p-3">
+                <div className="flex items-center gap-2">
+                  <b className="flex-1">🔑 Takım ve oda kodları ({withCode.length}/{priv.length})</b>
+                  {withCode.length > 0 && <button className="btn-ghost min-h-[40px] px-3 text-sm" onClick={() => copy(all)}>📋 Hepsini kopyala</button>}
+                </div>
+                {withCode.map((x) => (
+                  <div key={x.roomId} className="flex items-center gap-2 rounded-xl bg-raised p-2">
+                    <span className="min-w-0 flex-1 truncate text-sm font-semibold">{spaceIcon(x.kind)} {x.name}</span>
+                    <code className="font-mono text-sm font-bold">{x.code}</code>
+                    <button className="min-h-[36px] px-2 text-sm" onClick={() => copy(x.code)} aria-label={`${x.name} kodunu kopyala`}>📋</button>
+                  </div>
+                ))}
+                {missing.length > 0 && (
+                  <p className="text-xs text-muted">
+                    Kodu henüz gelmeyen {missing.length} alan: {missing.map((x) => x.name).join(', ')}. Kodlar kullanıcıların şifreli profillerinde duruyor; o alandan herhangi bir üye uygulamayı açtığında (yönetici sıfırlandığı için) kendiliğinden gelir. ↻ Yenile ile tekrar bakın.
+                  </p>
+                )}
+              </div>
+            );
+          })()}
           {filteredSpaces.map((s) => (
             <div key={s.roomId} className="grid gap-2 rounded-2xl border-2 border-line bg-raised p-3">
               <div className="flex flex-wrap items-center gap-3">

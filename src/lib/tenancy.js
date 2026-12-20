@@ -528,9 +528,11 @@ export function adminListSpaces(auth, accounts) {
   if (!isAdmin(auth)) throw new Error('Yalnızca yönetici');
   const cache = loadCache();
   const keyOf = new Map();
+  const codeOf = new Map();
   const peopleOf = new Map();
   for (const r of accounts || []) for (const s of r.spaces || []) {
     if (s.key && !keyOf.has(s.roomId)) keyOf.set(s.roomId, s.key);
+    if (s.code && !codeOf.has(s.roomId)) codeOf.set(s.roomId, s.code);
     const arr = peopleOf.get(s.roomId) || [];
     arr.push(`${r.adSoyad || '?'}${s.role === 'mentor' || s.role === 'admin' ? ' ★' : ''}`);
     peopleOf.set(s.roomId, arr);
@@ -549,6 +551,7 @@ export function adminListSpaces(auth, accounts) {
       createdBy: meta.createdBy || null,
       count: (cache.records[id] || []).filter((r) => !r.deleted && !/^(member:|part:|task:|note:|act:|board:|bat:|check:|issue:|deb:|ann:|qa:|plan:|part:)/.test(r.id)).length,
       key: keyOf.get(id) || null,
+      code: codeOf.get(id) || null,
       people: peopleOf.get(id) || [],
     });
   }
