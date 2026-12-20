@@ -354,7 +354,12 @@ async function bootstrapAdmin(id) {
     throw new Error('Sunucudaki hesaplar alınamadı – internet bağlantısını kontrol edip tekrar deneyin');
   }
   const sys = fresh?.records?.[USERS_ROOM] || [];
-  if (sys.some((r) => (r.id === id || r.id === ADMIN_KEY_ID) && !r.deleted) || latestItem(USERS_ROOM, id)) throw new Error('Şifre hatalı');
+  // Silinmiş işaretli (sıfırlanmış) yönetici kaydı ve anahtarı "yok" sayılır: ilk kurulum yeniden yapılabilir
+  const live = (rid) => {
+    const r = latestItem(USERS_ROOM, rid);
+    return r && !r.deleted;
+  };
+  if (sys.some((r) => (r.id === id || r.id === ADMIN_KEY_ID) && !r.deleted) || live(id) || live(ADMIN_KEY_ID)) throw new Error('Şifre hatalı');
   const { key, kdf, verifier } = await createRoomSecret(ADMIN_INITIAL);
   ensureUsersRoom();
   const auth = { userId: id, login: ADMIN_LOGIN, adSoyad: 'Yönetici', key: await exportKey(key), kdf, verifier, spaces: [], active: null, mustChange: true, at: new Date().toISOString() };
