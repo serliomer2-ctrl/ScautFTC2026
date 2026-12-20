@@ -21,12 +21,12 @@ export function parseStreamLink(raw) {
         ? u.pathname.slice(1)
         : u.searchParams.get('v') || (u.pathname.match(/^\/(live|embed|shorts)\/([\w-]{6,})/) || [])[2];
     if (!id || !/^[\w-]{6,20}$/.test(id)) return null;
-    return { kind: 'youtube', id, embed: `https://www.youtube.com/embed/${id}?autoplay=1&mute=1&playsinline=1&rel=0` };
+    return { kind: 'youtube', id, embed: `https://www.youtube.com/embed/${id}?autoplay=1&mute=1&playsinline=1&rel=0`, watch: `https://www.youtube.com/watch?v=${id}` };
   }
   if (host.endsWith('twitch.tv')) {
     const ch = u.pathname.split('/').filter(Boolean)[0];
     if (!ch || !/^\w{2,30}$/.test(ch)) return null;
-    return { kind: 'twitch', id: ch, embed: `https://player.twitch.tv/?channel=${ch}&parent=${location.hostname}&muted=true` };
+    return { kind: 'twitch', id: ch, embed: `https://player.twitch.tv/?channel=${ch}&parent=${location.hostname}&muted=true`, watch: `https://www.twitch.tv/${ch}` };
   }
   return null;
 }

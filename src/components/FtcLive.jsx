@@ -176,6 +176,11 @@ export default function FtcLive({ streamRecs = [], onPush, flash, myTeam }) {
         <input className="input uppercase" placeholder="Etkinlik kodu (örn. TREYQ1)" value={code} onChange={(e) => setCode(e.target.value.toUpperCase().trim())} aria-label="FTCScout etkinlik kodu" />
         <button type="button" className="btn-primary px-3" disabled={!code || busy} onClick={() => poll(code, season)}>{busy ? '⏳' : 'Getir'}</button>
       </div>
+      {ev?.code && (
+        <a className="btn-ghost min-h-[40px] justify-self-start px-3 text-sm" href={`https://ftcscout.org/events/${ev.season}/${ev.code}/matches`} target="_blank" rel="noopener noreferrer">
+          ↗ FTCScout’ta aç
+        </a>
+      )}
       {ev?.code && <p className="text-sm"><b>{ev.code}</b>{ev.name ? ` · ${ev.name}` : ''} · {stats.played}/{stats.total} maç oynandı{stats.avg != null ? ` · ort. ${stats.avg} · en yüksek ${stats.best}` : ''}</p>}
       {err && <p className="rounded-xl bg-bad/15 p-2 text-sm text-bad">{err}</p>}
       <div className="grid grid-cols-[1fr_auto] items-center gap-2">

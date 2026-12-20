@@ -9,7 +9,7 @@ import { FIELDS, frameCanvas, normLabel, parseScore, parseStreamLink, parseTimer
  * 3) Birkaç saniyede bir bu bölgeler OCR ile okunur; süre 0:00 olup skor sabitlenince ya da maç adı
  *    değişince sonuç kendiliğinden kaydedilir (kind:'stream', herkese senkronlanır).
  */
-const LS = { link: 'bb2.stream.link', every: 'bb2.stream.every', regions: 'bb2.stream.regions', auto: 'bb2.stream.auto' };
+const LS = { link: 'bb2.stream.link', every: 'bb2.stream.every', regions: 'bb2.stream.regions', auto: 'bb2.stream.auto', popped: 'bb2.stream.popped' };
 const lsGet = (k, d) => {
   try {
     const v = localStorage.getItem(k);
@@ -36,6 +36,8 @@ export function StreamScout({ streamRecs, onPush, flash }) {
   const [every, setEvery] = useState(() => lsGet(LS.every, 3));
   const [regions, setRegions] = useState(() => lsGet(LS.regions, {}));
   const [autoSave, setAutoSave] = useState(() => lsGet(LS.auto, true));
+  // Yayın ayrı bir sekmede mi açık? (büyük ekranda izlemek için; okuma o sekmeden yapılır)
+  const [popped, setPopped] = useState(() => lsGet(LS.popped, false));
   const [capturing, setCapturing] = useState(false);
   const [reading, setReading] = useState(false);
   const [pick, setPick] = useState(null); // işaretlenen alan
@@ -62,6 +64,14 @@ export function StreamScout({ streamRecs, onPush, flash }) {
   useEffect(() => lsSet(LS.every, every), [every]);
   useEffect(() => lsSet(LS.regions, regions), [regions]);
   useEffect(() => lsSet(LS.auto, autoSave), [autoSave]);
+  useEffect(() => lsSet(LS.popped, popped), [popped]);
+  const popOut = () => {
+    if (!stream) return;
+    window.open(stream.watch, 'bb-yayin', 'noopener');
+    setPopped(true);
+    if (capturing) stopCapture();
+    flash('Yayın yeni sekmede açıldı – okumak için “Yakalamayı başlat”a basıp o sekmeyi seçin');
+  };
   useEffect(() => () => stopCapture(), []);
 
   const addLog = (t, tone = '') => setLog((l) => [{ t, tone, at: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }, ...l].slice(0, 30));
@@ -72,7 +82,11 @@ export function StreamScout({ streamRecs, onPush, flash }) {
     if (!canCapture()) return flash('Bu cihaz ekran yakalamayı desteklemiyor – bilgisayarda Chrome ya da Edge kullanın', 'error');
     let media;
     try {
-      media = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include' });
+      media = await navigator.mediaDevices.getDisplayMedia(
+        popped
+          ? { video: { frameRate: 5, displaySurface: 'browser' }, audio: false, preferCurrentTab: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' }
+          : { video: { frameRate: 5 }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include' },
+      );
     } catch {
       return flash('Ekran paylaşımı iptal edildi', 'error');
     }
@@ -80,8 +94,8 @@ export function StreamScout({ streamRecs, onPush, flash }) {
     trackRef.current = track;
     track.addEventListener('ended', () => stopCapture());
     cropRef.current = null;
-    let how = 'tüm paylaşılan görüntü';
-    if (playerRef.current && window.CropTarget && track.cropTo) {
+    let how = popped ? 'yayın sekmesi' : 'tüm paylaşılan görüntü';
+    if (!popped && playerRef.current && window.CropTarget && track.cropTo) {
       try {
         await track.cropTo(await window.CropTarget.fromElement(playerRef.current));
         how = 'yalnızca oynatıcı';
@@ -93,7 +107,7 @@ export function StreamScout({ streamRecs, onPush, flash }) {
     v.srcObject = media;
     await v.play().catch(() => {});
     await new Promise((r) => setTimeout(r, 600));
-    if (how.startsWith('tüm') && playerRef.current && v.videoWidth) {
+    if (!popped && how.startsWith('tüm') && playerRef.current && v.videoWidth) {
       const sameTab = Math.abs(v.videoWidth / v.videoHeight - window.innerWidth / window.innerHeight) < 0.03;
       if (sameTab) {
         cropRef.current = { manual: true, ratio: v.videoWidth / window.innerWidth };
@@ -342,6 +356,19 @@ export function StreamScout({ streamRecs, onPush, flash }) {
         <input className="input" placeholder="YouTube ya da Twitch yayın linki" value={link} onChange={(e) => setLink(e.target.value)} inputMode="url" />
         {link && !stream && <p className="text-sm text-bad">Link tanınmadı (youtube.com/watch?v=…, youtu.be/…, youtube.com/live/… ya da twitch.tv/kanal).</p>}
         {stream && (
+          <div className="flex flex-wrap gap-2">
+            {popped ? (
+              <>
+                <p className="min-w-0 flex-1 rounded-xl bg-raised p-2 text-sm">↗ Yayın ayrı bir sekmede açık. Okumak için “Yakalamayı başlat”a basın ve açılan pencerede <b>yayın sekmesini</b> seçin.</p>
+                <button type="button" className="btn-ghost min-h-[44px] px-3 text-sm" onClick={() => window.open(stream.watch, 'bb-yayin', 'noopener')}>Sekmeyi tekrar aç</button>
+                <button type="button" className="btn-ghost min-h-[44px] px-3 text-sm" onClick={() => (capturing && stopCapture(), setPopped(false))}>⤓ Buraya geri al</button>
+              </>
+            ) : (
+              <button type="button" className="btn-ghost min-h-[44px] px-3 text-sm" onClick={popOut}>↗ Yayını yeni sekmede aç</button>
+            )}
+          </div>
+        )}
+        {stream && !popped && (
           <div ref={playerRef} className="relative w-full overflow-hidden rounded-xl bg-black" style={{ aspectRatio: '16 / 9' }}>
             <iframe title="Canlı yayın" src={stream.embed} className="absolute inset-0 h-full w-full" allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen />
           </div>
@@ -350,7 +377,7 @@ export function StreamScout({ streamRecs, onPush, flash }) {
         {capturing ? (
           <button className="btn-danger min-h-[52px]" onClick={stopCapture}>⏹ Yakalamayı durdur</button>
         ) : (
-          <button className="btn-primary min-h-[52px]" onClick={startCapture} disabled={!stream || !canCapture()}>▶ Yakalamayı başlat (bu sekmeyi paylaşın)</button>
+          <button className="btn-primary min-h-[52px]" onClick={startCapture} disabled={!stream || !canCapture()}>{popped ? '▶ Yakalamayı başlat (yayın sekmesini seçin)' : '▶ Yakalamayı başlat (bu sekmeyi paylaşın)'}</button>
         )}
         <video ref={videoRef} muted playsInline className="hidden" />
       </section>
