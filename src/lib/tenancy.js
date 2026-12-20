@@ -340,7 +340,16 @@ const b64 = (buf) => bytesToB64(new Uint8Array(buf));
 
 async function bootstrapAdmin(id) {
   await requireOnline();
-  if (latestItem(USERS_ROOM, id)) throw new Error('Şifre hatalı');
+  // İlk yönetici kurulumu YALNIZCA sunucudan az önce çekilen veride hiç yönetici yoksa yapılır.
+  // (Cihaz sunucuyu göremediğinde ya da önbellek eksikken yeni bir yönetici kurulursa gerçeğinin üzerine yazılabilir.)
+  let fresh;
+  try {
+    fresh = await pullOnly(); // ulaşılamazsa hata verir: kurulum yapılmaz
+  } catch {
+    throw new Error('Sunucudaki hesaplar alınamadı – internet bağlantısını kontrol edip tekrar deneyin');
+  }
+  const sys = fresh?.records?.[USERS_ROOM] || [];
+  if (sys.some((r) => (r.id === id || r.id === ADMIN_KEY_ID) && !r.deleted) || latestItem(USERS_ROOM, id)) throw new Error('Şifre hatalı');
   const { key, kdf, verifier } = await createRoomSecret(ADMIN_INITIAL);
   ensureUsersRoom();
   const auth = { userId: id, login: ADMIN_LOGIN, adSoyad: 'Yönetici', key: await exportKey(key), kdf, verifier, spaces: [], active: null, mustChange: true, at: new Date().toISOString() };
@@ -396,8 +405,18 @@ export async function ensureEscrow(auth) {
 
 async function adminPrivate(auth) {
   const rec = latestItem(USERS_ROOM, ADMIN_KEY_ID);
-  if (!rec) throw new Error('Yönetici anahtarı yok – önce admin şifresini belirleyin');
-  const pkcs8 = await decryptJSON(await importKey(auth.key), rec.encPriv);
+  if (!rec)
+    throw new Error(
+      (loadCache().records[USERS_ROOM] || []).length
+        ? 'Yönetici anahtarı yok – önce admin şifresini belirleyin'
+        : 'Sunucudaki hesaplar bu cihaza indirilemedi (bağlantı ya da cihaz depolaması). Veriler sunucuda duruyor: 🔄 Senkronize Et’e basıp tekrar açın.',
+    );
+  let pkcs8;
+  try {
+    pkcs8 = await decryptJSON(await importKey(auth.key), rec.encPriv);
+  } catch {
+    throw new Error('Yönetici anahtarı bu oturumun şifresiyle açılamadı – çıkış yapıp güncel admin şifresiyle tekrar giriş yapın.');
+  }
   return crypto.subtle.importKey('pkcs8', b64ToBytes(pkcs8), RSA, false, ['decrypt']);
 }
 

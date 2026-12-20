@@ -35,7 +35,7 @@ import ShareToRoom, { SharedPicklists } from './components/ShareToRoom.jsx';
 import HeatMap from './components/HeatMap.jsx';
 import { ActivityPanel, ActivityToasts } from './components/Activity.jsx';
 import { activityRecord, createCoalescer, describe, RECENT_MS } from './lib/activity.js';
-import { loadCache, pullOnly, subscribe as subscribeStore } from './lib/store.js';
+import { freeOptionalStorage, loadCache, pullOnly, storageFull, subscribe as subscribeStore } from './lib/store.js';
 import { taskProgress } from './lib/tasks.js';
 import { cachedEvent, lastEventPref } from './lib/ftcscout.js';
 import { exportPitCSV } from './lib/exportExtra.js';
@@ -993,6 +993,22 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
       )}
 
       <PlanReminder items={planItems} flash={flash} />
+      {storageFull() && (
+        <div role="alert" className="mt-3 grid gap-2 rounded-2xl border-2 border-warn bg-warn/10 p-3 text-sm">
+          <b>⚠ Cihaz depolaması dolu</b>
+          <span>Sunucudaki veriler bu cihaza kalıcı olarak kaydedilemedi; bu oturumda bellekten gösteriliyor. Hiçbir veri silinmedi – her şey sunucuda duruyor.</span>
+          <button
+            className="btn-primary min-h-[44px] text-sm"
+            onClick={async () => {
+              const n = freeOptionalStorage(null);
+              await runSync(true);
+              flash(storageFull() ? 'Hâlâ yer yok – tarayıcı ayarlarından bu sitenin diğer verilerini temizleyin' : `Yer açıldı (${Math.round(n / 1024)} KB) – veriler kaydedildi ✓`);
+            }}
+          >
+            🧹 Eski önbellekleri temizle ve yeniden kaydet
+          </button>
+        </div>
+      )}
       {!mm?.active && <NextMatchPill ev={ftcEv} myTeam={prefs.myTeam} onOpen={() => (setTab('plan'), window.scrollTo({ top: 0 }))} />}
       {tab !== 'news' && <AnnouncementBanner key={announcements.length} items={announcements} by={auth.adSoyad} onOpen={() => (setTab('news'), window.scrollTo({ top: 0 }))} />}
 

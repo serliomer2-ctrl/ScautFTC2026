@@ -45,7 +45,58 @@ const write = (k, v) => {
 export const emptyDB = () => ({ schemaVersion: 2, app: 'ftc-biobuzz-2026', updatedAt: null, rooms: {}, records: {} });
 const normalize = (d) => ({ ...emptyDB(), ...(d || {}), rooms: { ...(d?.rooms || {}) }, records: { ...(d?.records || {}) }, deletedRooms: { ...(d?.deletedRooms || {}) } });
 
-export const loadCache = () => normalize(read(K.cache, null));
+/*
+ * Cihaz depolaması dolarsa (tarayıcı sınırı ~5 MB) önbellek yazılamaz. Eskiden bu sessizce başarısız oluyordu
+ * ve uygulama sunucudaki verileri göremiyordu (kayıtlar "silinmiş", hesaplar "yok" gibi görünüyordu).
+ * Şimdi: önce yeniden indirilebilen önbellekler temizlenir, yine sığmazsa veri bu oturumda bellekte tutulur.
+ */
+let MEM = null;
+let full = false;
+export const storageFull = () => full;
+/** Yeniden indirilebilen (kaybı zararsız) önbellekleri siler: FTCScout takım/etkinlik, dil dosyası */
+export function freeOptionalStorage(keepEventKey) {
+  let freed = 0;
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (!k || k === keepEventKey) continue;
+      if (k.startsWith('bb2.ftcteam.') || k.startsWith('bb2.ftcscout.') || k === 'bb2.i18n') {
+        freed += (localStorage.getItem(k) || '').length;
+        localStorage.removeItem(k);
+      }
+    }
+  } catch { /* depolama yok */ }
+  return freed;
+}
+const lastEventKey = () => {
+  try {
+    const l = JSON.parse(localStorage.getItem('bb2.event.last')) || {};
+    return l.code ? `bb2.ftcscout.${l.season}.${String(l.code).toUpperCase()}` : null;
+  } catch {
+    return null;
+  }
+};
+/** Önbelleği kaydeder; sığmazsa yer açar, yine olmazsa bellekte tutar (veri her durumda görünür) */
+function saveCache(db) {
+  if (write(K.cache, db) || (freeOptionalStorage(lastEventKey()) && write(K.cache, db))) {
+    MEM = null;
+    full = false;
+    return true;
+  }
+  // eski önbelleği silip yeniden dene (yenisi daha güncel)
+  try {
+    localStorage.removeItem(K.cache);
+  } catch { /* yok */ }
+  if (write(K.cache, db)) {
+    MEM = null;
+    full = false;
+    return true;
+  }
+  MEM = db;
+  full = true;
+  return false;
+}
+export const loadCache = () => (MEM ? normalize(MEM) : normalize(read(K.cache, null)));
 export const loadQueue = () => read(K.queue, []);
 export const loadRepo = () => ({ ...DEFAULT_REPO, ...read(K.repo, {}) });
 export const saveRepo = (r) => write(K.repo, r);
@@ -63,7 +114,7 @@ const emit = () => listeners.forEach((fn) => fn());
 export function enqueue(op) {
   const q = loadQueue();
   q.push({ opId: crypto.randomUUID(), queuedAt: new Date().toISOString(), ...op });
-  if (!write(K.queue, q)) throw new Error('Cihaz depolaması dolu');
+  if (!write(K.queue, q) && !(freeOptionalStorage(lastEventKey()) && write(K.queue, q))) throw new Error('Cihaz depolaması dolu – Ayarlar’dan eski verileri temizleyin');
   emit();
 }
 
@@ -140,12 +191,35 @@ async function proxyCall(path, body) {
 const stripOp = ({ type, room, roomId, item, by }) => ({ type, room, roomId, item, ...(by ? { by } : {}) });
 const isRejected = (e) => e?.status >= 400 && e?.status < 500; // sunucu bu işlemi kabul etmiyor (ağ/5xx değil)
 
+/**
+ * Bir işlem sunucudaki mevcut bir hesabı ya da yönetici anahtarını SIFIRDAN oluşturulmuş bir kayıtla mı eziyor?
+ * (Cihaz sunucudaki hesapları göremediği anda "admin/admin" ile kurulan yerel yönetici gibi.)
+ * Meşru güncellemeler hesabın createdAt'ini ve anahtarın pub'ını korur.
+ */
+export function overwritesExisting(op, remote) {
+  if (op?.type !== 'record' || op.roomId !== 'pub:sys-users' || !remote) return null;
+  const it = op.item;
+  const cur = (remote.records['pub:sys-users'] || []).filter((x) => x.id === it.id).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0];
+  if (!cur || cur.deleted || it.deleted) return null;
+  if (it.kind === 'adminKey' && cur.pub && it.pub && cur.pub !== it.pub) return 'Sunucudaki yönetici anahtarının üzerine yazılmadı (bu cihaz sunucudaki hesapları görmeden yeni anahtar üretmiş)';
+  if (it.kind === 'user' && cur.createdAt && it.createdAt && cur.createdAt !== it.createdAt) return 'Sunucudaki mevcut hesabın üzerine yazılmadı (bu cihaz hesabı sunucuyu görmeden yeniden oluşturmuş)';
+  return null;
+}
+
 async function proxySync() {
-  const queue = loadQueue();
-  const ops = queue.filter((o) => !o.held);
-  const heldBefore = queue.filter((o) => o.held);
+  const queue0 = loadQueue();
+  const heldBefore = queue0.filter((o) => o.held);
   let db = null;
   let pushed = 0;
+  // Hesap kayıtları gönderilmeden önce sunucunun güncel hali alınır ve ezme koruması uygulanır
+  if (queue0.some((o) => !o.held && o.type === 'record' && o.roomId === 'pub:sys-users')) {
+    const remote = normalize((await proxyCall('/data')).data);
+    const bad = new Map(queue0.filter((o) => !o.held).map((o) => [o.opId, overwritesExisting(o, remote)]).filter(([, r]) => r));
+    if (bad.size)
+      write(K.queue, loadQueue().map((o) => (bad.has(o.opId) ? { ...o, held: { reason: bad.get(o.opId), at: new Date().toISOString(), guard: true } } : o)));
+    db = remote;
+  }
+  const ops = loadQueue().filter((o) => !o.held);
   const drop = (ids) => write(K.queue, loadQueue().filter((o) => !ids.has(o.opId)));
   const hold = (op, reason) =>
     write(K.queue, loadQueue().map((o) => (o.opId === op.opId ? { ...o, held: { reason: String(reason || '').slice(0, 200), at: new Date().toISOString() } } : o)));
@@ -174,9 +248,9 @@ async function proxySync() {
     }
   }
   // Önceden bekletilenleri tekrar dene (sunucu güncellenmiş olabilir); başarısızlık senkronizasyonu bozmaz
-  for (const op of heldBefore) await sendOne(op).catch(() => false);
+  for (const op of heldBefore) if (!op.held?.guard) await sendOne(op).catch(() => false);
   if (!db) db = normalize((await proxyCall('/data')).data);
-  write(K.cache, db);
+  saveCache(db);
   write(K.lastSync, new Date().toISOString());
   emit();
   const held = loadQueue().filter((o) => o.held);
@@ -217,7 +291,7 @@ async function doSync() {
     const remote = normalize(data);
 
     if (!ops.length || !cfg.token) {
-      write(K.cache, remote);
+      saveCache(remote);
       write(K.lastSync, new Date().toISOString());
       emit();
       return { pushed: 0, needsToken: ops.length > 0 && !cfg.token };
@@ -231,7 +305,7 @@ async function doSync() {
       // Yalnızca gönderilen işlemleri sil; senkronizasyon sırasında eklenenler kuyrukta kalır
       const sent = new Set(ops.map((o) => o.opId));
       write(K.queue, loadQueue().filter((o) => !sent.has(o.opId)));
-      write(K.cache, next);
+      saveCache(next);
       write(K.lastSync, new Date().toISOString());
       emit();
       return { pushed: ops.length };
@@ -250,14 +324,14 @@ async function doSync() {
 export async function pullOnly() {
   if (useProxy()) {
     const db = normalize((await proxyCall('/data')).data);
-    write(K.cache, db);
+    saveCache(db);
     emit();
     return db;
   }
   const cfg = { ...loadRepo(), token: loadToken() };
   const { data } = await getFile(cfg);
   const db = normalize(data);
-  write(K.cache, db);
+  saveCache(db);
   emit();
   return db;
 }
