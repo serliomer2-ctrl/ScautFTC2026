@@ -104,7 +104,7 @@ const norm = (s) =>
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/ı/g, 'i');
 const STOP = new Set(['ftc', 'first', 'tech', 'challenge', 'the', 'of', 'and', 've', 'event', 'turnuvasi', 'turnuva', 'qualifier', 'league', 'meet', '2025', '2026', '2027']);
-const words = (s) => norm(s).split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !STOP.has(w));
+const words = (s) => norm(s).split(/[^a-z0-9]+/).filter((w) => (w.length > 1 || /\d/.test(w)) && !STOP.has(w));
 /** Başlık etkinlik adına ne kadar benziyor (0–1) */
 export function titleScore(title, ev) {
   const want = [...new Set([...words(ev.name), norm(ev.code)])];
@@ -166,12 +166,15 @@ export async function findEventVideos(ev, { extraLinks = [], onLog } = {}) {
     [0, 1, 2].map(async () => {
       while (i < list.length) {
         const c = list[i++];
-        try {
-          const d = parseWatch(await youtube({ v: c.id }));
-          details.push({ ...c, ...d, title: d.title || c.title, channel: d.channel || c.channel });
-        } catch {
-          details.push({ ...c, failed: true });
+        // YouTube bazen eksik cevap veriyor: yayın saati gelmezse 2 kez daha dene
+        let d = null;
+        for (let k = 0; k < 3 && !d?.start; k++) {
+          try {
+            const x = parseWatch(await youtube({ v: c.id }));
+            d = { ...d, ...Object.fromEntries(Object.entries(x).filter(([, v]) => v != null && v !== false)) };
+          } catch { /* tekrar */ }
         }
+        details.push(d ? { ...c, ...d, title: d.title || c.title, channel: d.channel || c.channel } : { ...c, failed: true });
       }
     }),
   );
@@ -190,6 +193,6 @@ export async function findEventVideos(ev, { extraLinks = [], onLog } = {}) {
   }
   const timed = (ev.matches || []).filter((m) => m.time).length;
   say(placed.length ? `${placed.length} video bulundu, ${done.size}/${timed} maç yerleştirildi` : 'Maç saatlerine uyan canlı yayın kaydı bulunamadı');
-  const others = details.filter((d) => !placed.some((p) => p.id === d.id) && (d.src !== 'arama' || titleScore(d.title, ev) >= 0.5)).map((d) => ({ id: d.id, title: d.title, channel: d.channel }));
+  const others = details.filter((d) => !placed.some((p) => p.id === d.id) && (d.src !== 'arama' || (titleScore(d.title, ev) >= 0.5 && /ftc|first|robot/i.test(d.title || '')))).map((d) => ({ id: d.id, title: d.title, channel: d.channel }));
   return { placed, others, log, coveredCount: done.size, timed };
 }

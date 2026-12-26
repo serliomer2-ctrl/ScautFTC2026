@@ -81,7 +81,7 @@ export default {
                 body: JSON.stringify({ context: { client: { ...client, hl: 'en', gl: 'US' } }, videoId: v }),
               });
               const t = await pr.text();
-              if (pr.ok && /"videoDetails"/.test(t)) return new Response(t, { headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=600' } });
+              if (pr.ok && /"videoDetails"/.test(t) && /"microformat"/.test(t)) return new Response(t, { headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=600' } });
             } catch { /* sıradaki istemci */ }
           }
         }
