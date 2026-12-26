@@ -138,7 +138,7 @@ export function lastEventPref() {
   }
 }
 
-export async function loadEvent(season, code) {
+export async function loadEvent(season, code, { quiet = false } = {}) {
   const c = code.trim().toUpperCase();
   // Üç istek birbirinden bağımsız: biri yavaş/başarısız olsa da gelenler kullanılır
   const [mR, tR, iR] = await Promise.allSettled([
@@ -197,7 +197,7 @@ export async function loadEvent(season, code) {
     localStorage.setItem(CACHE_KEY(season, c), JSON.stringify({ ...data, partial: null }));
   } catch { /* depolama dolu */ }
   // Aynı sayfadaki diğer FTCScout bileşenleri de güncellensin
-  try {
+  if (!quiet) try {
     window.dispatchEvent(new CustomEvent('bb-ftc-event', { detail: data }));
   } catch { /* ortam desteklemiyor */ }
   return data;

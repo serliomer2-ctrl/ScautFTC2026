@@ -1198,7 +1198,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
           <div className="mb-3 grid grid-cols-5 gap-1 rounded-2xl bg-surface p-1">
             {[
               ['list', '☰ Liste'],
-              ['event', '🏟 Etkinlik'],
+              ['event', '🏟 Gezgin'],
               ['grid', '▦ Galeri'],
               ['heat', '🔥 Isı'],
               ['real', '📡 Gerçek'],

@@ -53,7 +53,7 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/' || url.pathname === '/health')
-        return json({ ok: true, app: 'biobuzz-scout-sync', version: 6, yt: true, config: { token: !!env.GITHUB_TOKEN, owner: env.DATA_OWNER || null, repo: env.DATA_REPO || null, allowedOrigin: env.ALLOWED_ORIGIN || null } });
+        return json({ ok: true, app: 'biobuzz-scout-sync', version: 7, yt: true, config: { token: !!env.GITHUB_TOKEN, owner: env.DATA_OWNER || null, repo: env.DATA_REPO || null, allowedOrigin: env.ALLOWED_ORIGIN || null } });
       if (request.method === 'GET' && url.pathname === '/yt') {
         // Etkinlik videosu bulma: YouTube izleme ve arama sayfalarını getirir (yalnızca bu iki sayfa).
         // Tarayıcı CORS yüzünden YouTube'u doğrudan okuyamaz; ayrıştırma uygulamada yapılır.
@@ -63,11 +63,36 @@ export default {
         if (v && /^[\w-]{6,20}$/.test(v)) target = `https://www.youtube.com/watch?v=${v}&hl=en`;
         else if (q && q.length <= 120) target = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&hl=en`;
         if (!target) return json({ error: 'v veya q gerekli' }, 400);
-        const r = await fetch(target, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9', Cookie: 'CONSENT=YES+1; SOCS=CAI' },
-          cf: { cacheTtl: 600 },
-        });
-        return new Response(r.body, { status: r.status, headers: { ...cors, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=600' } });
+        const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36';
+        const cacheOk = { cacheTtlByStatus: { '200-299': 600, '300-599': 0 } };
+        const blocked = (t) => !/ytInitial|"videoDetails"/.test(t);
+        if (v) {
+          // Önce YouTube'un veri arayüzü (HTML sayfası bulut IP'lerinde sık sık "olağandışı trafik" engeline takılıyor)
+          const clients = [
+            { clientName: 'WEB', clientVersion: '2.20241210.01.00' },
+            { clientName: 'MWEB', clientVersion: '2.20241210.01.00' },
+            { clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0' },
+          ];
+          for (const client of clients) {
+            try {
+              const pr = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'User-Agent': UA, Origin: 'https://www.youtube.com' },
+                body: JSON.stringify({ context: { client: { ...client, hl: 'en', gl: 'US' } }, videoId: v }),
+              });
+              const t = await pr.text();
+              if (pr.ok && /"videoDetails"/.test(t)) return new Response(t, { headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=600' } });
+            } catch { /* sıradaki istemci */ }
+          }
+        }
+        let last = null;
+        for (let i = 0; i < 2; i++) {
+          const r = await fetch(target, { headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9', Cookie: 'CONSENT=YES+1; SOCS=CAI' }, cf: cacheOk });
+          const t = await r.text();
+          if (r.ok && !blocked(t)) return new Response(t, { headers: { ...cors, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=600' } });
+          last = r.status;
+        }
+        return json({ error: `YouTube isteği engelledi (${last})` }, 502);
       }
       if (!env.GITHUB_TOKEN || !env.DATA_OWNER || !env.DATA_REPO) return json({ error: 'Worker ayarları eksik (GITHUB_TOKEN / DATA_OWNER / DATA_REPO)' }, 500);
       if (request.method === 'GET' && url.pathname === '/data') {

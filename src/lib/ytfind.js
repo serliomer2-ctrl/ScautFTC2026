@@ -37,7 +37,7 @@ async function youtube(params) {
   for (const i of order) {
     try {
       const html = await fetchText(routes[i]());
-      if (!/ytInitial(Data|PlayerResponse)/.test(html)) throw new Error('YouTube sayfası alınamadı');
+      if (!/ytInitial(Data|PlayerResponse)|"videoDetails"/.test(html)) throw new Error('YouTube sayfası alınamadı');
       goodRoute = i;
       return html;
     } catch (e) {
@@ -190,6 +190,6 @@ export async function findEventVideos(ev, { extraLinks = [], onLog } = {}) {
   }
   const timed = (ev.matches || []).filter((m) => m.time).length;
   say(placed.length ? `${placed.length} video bulundu, ${done.size}/${timed} maç yerleştirildi` : 'Maç saatlerine uyan canlı yayın kaydı bulunamadı');
-  const others = details.filter((d) => !placed.some((p) => p.id === d.id) && !d.failed && (d.src !== 'arama' || titleScore(d.title, ev) >= 0.5)).map((d) => ({ id: d.id, title: d.title, channel: d.channel }));
+  const others = details.filter((d) => !placed.some((p) => p.id === d.id) && (d.src !== 'arama' || titleScore(d.title, ev) >= 0.5)).map((d) => ({ id: d.id, title: d.title, channel: d.channel }));
   return { placed, others, log, coveredCount: done.size, timed };
 }

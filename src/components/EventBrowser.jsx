@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { cachedTeamNames, cachedTeamSeason, lastEventPref, loadTeamNames, loadTeamSeason } from '../lib/ftcscout.js';
+import { cachedEvent, cachedTeamNames, cachedTeamSeason, lastEventPref, loadEvent, loadTeamNames, loadTeamSeason } from '../lib/ftcscout.js';
 import { useFtcEvent } from './FtcScoutInfo.jsx';
 import { findEventVideos } from '../lib/ytfind.js';
 
@@ -117,6 +117,39 @@ function MatchRow({ m, onOpen, mine, hasVideo }) {
   );
 }
 
+/** YouTube'da etkinlik yayınını bulup maçları yerleştirir; bulunanlar ekipçe paylaşılan video ayarı olur */
+async function runAutoFind(ev, evVideos, onSave, by, manual, onLog) {
+  try {
+    localStorage.setItem(`bb2.ytauto.${ev.season}.${ev.code}`, new Date().toISOString());
+  } catch { /* dolu */ }
+  let link = '';
+  try {
+    link = JSON.parse(localStorage.getItem('bb2.stream.link')) || '';
+  } catch { /* yok */ }
+  const r = await findEventVideos(ev, { extraLinks: [link], onLog });
+  let skip = [];
+  try {
+    skip = JSON.parse(localStorage.getItem('bb2.ytauto.skip')) || [];
+  } catch { /* yok */ }
+  const now = new Date().toISOString();
+  let added = 0;
+  for (const p of r.placed) {
+    const id = `vid:${ev.code}:${p.id}`;
+    if (evVideos.some((v) => v.id === id || (v.videoId === p.id && !v.autoFound))) continue; // zaten var / elle ayarlı
+    if (skip.includes(id) && !manual) continue; // daha önce silinmiş
+    await onSave({ id, kind: 'evvideo', season: ev.season, eventCode: ev.code, videoId: p.id, title: (p.title || '').slice(0, 60), anchorLabel: 'Yayın başı', anchorAt: p.start, anchorSec: 0, durationSec: p.lengthSec || null, autoFound: true, by: by || 'otomatik', createdAt: now, updatedAt: now });
+    added++;
+  }
+  return { ...r, added };
+}
+const autoDue = (ev) => {
+  try {
+    return Date.now() - (Date.parse(localStorage.getItem(`bb2.ytauto.${ev.season}.${ev.code}`) || '') || 0) > 6 * 3600e3;
+  } catch {
+    return true;
+  }
+};
+
 export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted = [], onOpenScouting }) {
   const ftc = useFtcEvent();
   const ev = ftc.ev;
@@ -128,40 +161,36 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
   const [names, setNames] = useState(cachedTeamNames);
   const [onlyMine, setOnlyMine] = useState(false);
   const evVideos = useMemo(() => videos.filter((v) => v.eventCode === ev?.code && !v.deleted), [videos, ev?.code]);
+  // 🤖 Takım (etkinlik kodu gerekmez) | 🏟 Etkinlik
+  const [mode, setMode] = useState(() => localStorage.getItem('bb2.evb.mode') || 'team');
+  const [teamNo, setTeamNo] = useState(() => localStorage.getItem('bb2.evb.team') || String(myTeam || ''));
+  const switchMode = (m) => {
+    setMode(m);
+    setTeam(null);
+    try {
+      localStorage.setItem('bb2.evb.mode', m);
+    } catch { /* dolu */ }
+  };
+  const openEvent = async (s2, c, v = 'teams') => {
+    setMatch(null);
+    setCode(c);
+    setSeason(s2);
+    switchMode('event');
+    setView(v);
+    await ftc.load(s2, c);
+  };
   const [finder, setFinder] = useState({ busy: false, log: [], others: [], msg: '' });
 
-  /** YouTube'da etkinlik yayınını bulup maçları yerleştirir; bulunanlar ekipçe paylaşılan video ayarı olur */
   async function autoFind(manual) {
     if (!ev?.code || finder.busy) return;
-    const gate = `bb2.ytauto.${ev.season}.${ev.code}`;
-    try {
-      localStorage.setItem(gate, new Date().toISOString());
-    } catch { /* dolu */ }
     setFinder({ busy: true, log: [], others: [], msg: '' });
-    let link = '';
     try {
-      link = JSON.parse(localStorage.getItem('bb2.stream.link')) || '';
-    } catch { /* yok */ }
-    try {
-      const r = await findEventVideos(ev, { extraLinks: [link], onLog: (l) => setFinder((f) => ({ ...f, log: [...f.log, l] })) });
-      let skip = [];
-      try {
-        skip = JSON.parse(localStorage.getItem('bb2.ytauto.skip')) || [];
-      } catch { /* yok */ }
-      const now = new Date().toISOString();
-      let added = 0;
-      for (const p of r.placed) {
-        const id = `vid:${ev.code}:${p.id}`;
-        if (evVideos.some((v) => v.id === id || (v.videoId === p.id && !v.autoFound))) continue; // zaten var / elle ayarlı
-        if (skip.includes(id) && !manual) continue; // daha önce silinmiş
-        await onSave({ id, kind: 'evvideo', season: ev.season, eventCode: ev.code, videoId: p.id, title: (p.title || '').slice(0, 60), anchorLabel: 'Yayın başı', anchorAt: p.start, anchorSec: 0, durationSec: p.lengthSec || null, autoFound: true, by: by || 'otomatik', createdAt: now, updatedAt: now });
-        added++;
-      }
+      const r = await runAutoFind(ev, evVideos, onSave, by, manual, (l) => setFinder((f) => ({ ...f, log: [...f.log, l] })));
       setFinder((f) => ({
         ...f,
         busy: false,
         others: r.others,
-        msg: r.placed.length ? `✅ ${r.placed.length} yayın bulundu, ${r.coveredCount}/${r.timed} maç videoya yerleştirildi${added ? '' : ' (zaten kayıtlıydı)'}.` : r.others.length ? 'Maç saatleriyle eşleşen canlı yayın kaydı bulunamadı. Aşağıdaki videolardan biri doğruysa seçip bir maçın anını işaretleyin.' : 'YouTube’da bu etkinliğin yayını bulunamadı. Linki elle ekleyebilirsiniz.',
+        msg: r.placed.length ? `✅ ${r.placed.length} yayın bulundu, ${r.coveredCount}/${r.timed} maç videoya yerleştirildi${r.added ? '' : ' (zaten kayıtlıydı)'}.` : r.others.length ? 'Maç saatleriyle eşleşen canlı yayın kaydı bulunamadı. Aşağıdaki videolardan biri doğruysa seçip bir maçın anını işaretleyin.' : 'YouTube’da bu etkinliğin yayını bulunamadı. Linki elle ekleyebilirsiniz.',
       }));
     } catch (e) {
       setFinder((f) => ({ ...f, busy: false, msg: `Otomatik bulma başarısız: ${e.message}` }));
@@ -170,13 +199,9 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
   // Etkinlik açılınca, videosu yoksa kendiliğinden ara (cihaz başına 6 saatte bir)
   useEffect(() => {
     if (!ev?.code || evVideos.length || !(ev.matches || []).some((m) => m.time)) return;
-    let last = 0;
-    try {
-      last = Date.parse(localStorage.getItem(`bb2.ytauto.${ev.season}.${ev.code}`) || '') || 0;
-    } catch { /* yok */ }
-    if (Date.now() - last > 6 * 3600e3) autoFind(false);
+    if (mode === 'event' && autoDue(ev)) autoFind(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ev?.code, ev?.matches?.length, evVideos.length]);
+  }, [ev?.code, ev?.matches?.length, evVideos.length, mode]);
 
   useEffect(() => {
     if (ev?.code && !code) setCode(ev.code);
@@ -195,6 +220,34 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
 
   return (
     <div className="grid gap-3">
+      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-surface p-1">
+        {[['team', '🤖 Takım'], ['event', '🏟 Etkinlik']].map(([k, l]) => (
+          <button key={k} type="button" className={`min-h-[44px] rounded-xl text-sm font-bold ${mode === k ? 'bg-accent text-accent-fg' : 'text-muted'}`} onClick={() => switchMode(k)}>{l}</button>
+        ))}
+      </div>
+      {mode === 'team' && (
+        <TeamSeason
+          key={teamNo}
+          initial={teamNo}
+          onTeamChange={(n) => {
+            setTeamNo(n);
+            try {
+              localStorage.setItem('bb2.evb.team', n);
+            } catch { /* dolu */ }
+          }}
+          season={season || defaultSeason()}
+          videos={videos}
+          onSave={onSave}
+          by={by}
+          names={names}
+          setNames={setNames}
+          onMatch={setMatch}
+          onOpenEvent={openEvent}
+          scouted={scouted}
+          onOpenScouting={onOpenScouting}
+        />
+      )}
+      {mode === 'event' && (
       <section className="card grid gap-2">
         <h2 className="text-lg font-bold">🏟 Etkinlik</h2>
         <div className="grid grid-cols-[72px_1fr_auto] gap-2">
@@ -217,8 +270,9 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
           </div>
         )}
       </section>
+      )}
 
-      {ev?.code && team && (
+      {mode === 'event' && ev?.code && team && (
         <TeamPage
           n={team}
           ev={ev}
@@ -231,7 +285,7 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
         />
       )}
 
-      {ev?.code && !team && view === 'teams' && (
+      {mode === 'event' && ev?.code && !team && view === 'teams' && (
         <section className="card grid gap-1.5">
           {!ev.teams?.length && <p className="text-sm text-muted">Bu etkinlikte takım listesi yok.</p>}
           {(ev.teams || []).map((t) => (
@@ -248,7 +302,7 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
         </section>
       )}
 
-      {ev?.code && !team && view === 'matches' && (
+      {mode === 'event' && ev?.code && !team && view === 'matches' && (
         <section className="card grid gap-1.5">
           {myTeam && (
             <label className="flex items-center gap-2 text-sm">
@@ -264,20 +318,181 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
         </section>
       )}
 
-      {ev?.code && !team && view === 'video' && <VideoSettings ev={ev} videos={evVideos} onSave={onSave} by={by} finder={finder} onAuto={() => autoFind(true)} />}
+      {mode === 'event' && ev?.code && !team && view === 'video' && <VideoSettings ev={ev} videos={evVideos} onSave={onSave} by={by} finder={finder} onAuto={() => autoFind(true)} />}
 
       {match && (
         <MatchModal
           m={match}
-          ev={ev}
           names={names}
-          videos={evVideos}
+          videos={match._ev ? videos.filter((v) => v.eventCode === match._ev.code && !v.deleted) : evVideos}
           onSave={onSave}
           onClose={() => setMatch(null)}
-          onTeam={openTeam}
-          onSetup={() => (setMatch(null), setTeam(null), setView('video'))}
+          onTeam={(t) => (match._ev ? openEvent(match._ev.season, match._ev.code).then(() => openTeam(t)) : openTeam(t))}
+          onSetup={() => (match._ev ? openEvent(match._ev.season, match._ev.code, 'video') : (setMatch(null), setTeam(null), setView('video')))}
         />
       )}
+    </div>
+  );
+}
+
+/** 🤖 Takım: etkinlik kodu olmadan bir takımın sezonu – bilgiler, bütün etkinlikleri ve bütün maçları (videolarıyla) */
+function TeamSeason({ initial, onTeamChange, season, videos, onSave, by, names, setNames, onMatch, onOpenEvent, scouted, onOpenScouting }) {
+  const [input, setInput] = useState(initial || '');
+  const n = String(initial || '').replace(/\D/g, '');
+  const [data, setData] = useState(() => (n ? cachedTeamSeason(season, n) : null));
+  const [evs, setEvs] = useState({}); // code → etkinlik (maçlarıyla)
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [vidMsg, setVidMsg] = useState('');
+  useEffect(() => {
+    if (!n) return;
+    let off = false;
+    (async () => {
+      setBusy(true);
+      setErr('');
+      try {
+        const d = await loadTeamSeason(season, n);
+        if (off) return;
+        setData(d);
+        if (!names[n]) loadTeamNames([n], setNames).catch(() => {});
+        // Etkinliklerin maçları: önce önbellek, sonra FTCScout (genel "son etkinlik" değişmeden)
+        const cached = Object.fromEntries(d.events.map((e) => [e.code, cachedEvent(season, e.code)]).filter(([, v]) => v));
+        setEvs(cached);
+        for (const e of d.events) {
+          try {
+            const full = await loadEvent(season, e.code, { quiet: true });
+            if (off) return;
+            setEvs((x) => ({ ...x, [e.code]: full }));
+          } catch {
+            if (!off) setEvs((x) => (x[e.code] ? x : { ...x, [e.code]: { code: e.code, season, matches: [], teams: [], failed: true } }));
+          }
+        }
+      } catch (x) {
+        if (!off) setErr(x.message);
+      } finally {
+        if (!off) setBusy(false);
+      }
+    })();
+    return () => {
+      off = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [n, season]);
+  // Videosu olmayan etkinliklerin yayınını YouTube'da kendiliğinden ara (sırayla)
+  const evKey = Object.values(evs).map((e) => `${e.code}:${e.matches?.length || 0}`).join(',');
+  useEffect(() => {
+    let off = false;
+    (async () => {
+      for (const ev of Object.values(evs)) {
+        if (off) return;
+        const has = videos.some((v) => v.eventCode === ev.code && !v.deleted);
+        if (has || !ev.matches?.some((m) => m.time && [...m.red.teams, ...m.blue.teams].includes(n)) || !autoDue(ev)) continue;
+        setVidMsg(`📹 ${ev.name || ev.code}: YouTube’da yayın aranıyor…`);
+        try {
+          const r = await runAutoFind(ev, videos.filter((v) => v.eventCode === ev.code), onSave, by, false);
+          setVidMsg(r.placed.length ? `📹 ${ev.name || ev.code}: yayın bulundu, maçlar videoya yerleştirildi` : `📹 ${ev.name || ev.code}: yayın bulunamadı`);
+        } catch (e) {
+          setVidMsg(`📹 ${ev.name || ev.code}: ${e.message}`);
+        }
+      }
+    })();
+    return () => {
+      off = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [evKey]);
+
+  const nm = names[n] || {};
+  const info = data?.info || {};
+  const q = data?.quick;
+  const list = (data?.events || []).slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  const allMs = list.flatMap((e) => (evs[e.code]?.matches || []).filter((m) => [...m.red.teams, ...m.blue.teams].includes(n)));
+  const rec = allMs.reduce(
+    (a, m) => {
+      if (!m.played || m.red.score == null) return a;
+      const red = m.red.teams.includes(n);
+      const us = red ? m.red.score : m.blue.score;
+      const them = red ? m.blue.score : m.red.score;
+      a[us > them ? 0 : us < them ? 1 : 2]++;
+      a.pts.push(us);
+      return a;
+    },
+    Object.assign([0, 0, 0], { pts: [] }),
+  );
+  const submit = (e) => {
+    e.preventDefault();
+    const v = input.replace(/\D/g, '');
+    if (v) onTeamChange(v);
+  };
+  return (
+    <div className="grid gap-3">
+      <form className="card grid grid-cols-[1fr_auto] gap-2" onSubmit={submit}>
+        <input className="input" inputMode="numeric" placeholder="Takım numarası (örn. 37677)" value={input} onChange={(e) => setInput(e.target.value)} aria-label="Takım numarası" />
+        <button type="submit" className="btn-primary px-4" disabled={busy && input.replace(/\D/g, '') === n}>{busy ? '⏳' : 'Getir'}</button>
+        {err && <p className="col-span-2 text-sm text-bad">{err}</p>}
+        <p className="col-span-2 text-xs text-muted">Etkinlik kodu gerekmez: takımın {season}-{Number(season) + 1} sezonundaki bütün etkinlikleri ve maçları FTCScout’tan gelir.</p>
+      </form>
+      {n && (data || busy) && (
+        <section className="card grid gap-3">
+          <div className="flex items-center gap-3">
+            {nm.avatar ? <img src={nm.avatar} alt="" className="h-16 w-16 rounded-2xl bg-white object-contain" /> : <span className="grid h-16 w-16 place-items-center rounded-2xl bg-raised text-3xl">🤖</span>}
+            <div className="min-w-0">
+              <h2 className="text-2xl font-extrabold">#{n} {info.name || nm.name || ''}</h2>
+              <p className="text-sm text-muted">{[info.school || nm.school, info.city || nm.city, info.country].filter(Boolean).join(' · ')}{info.rookieYear ? ` · çaylak yılı ${info.rookieYear}` : ''}</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-4 gap-2 text-center">
+            {[
+              ['Etkinlik', list.length || '–'],
+              ['G-M-B', rec.pts.length ? `${rec[0]}-${rec[1]}-${rec[2]}` : '–'],
+              ['Ort. puan', rec.pts.length ? Math.round(rec.pts.reduce((a, b) => a + b, 0) / rec.pts.length) : '–'],
+              ['En yüksek', rec.pts.length ? Math.max(...rec.pts) : '–'],
+            ].map(([l, v]) => (
+              <div key={l} className="rounded-xl bg-raised p-2">
+                <div className="text-lg font-extrabold tabular-nums">{v}</div>
+                <div className="text-[11px] text-muted">{l}</div>
+              </div>
+            ))}
+          </div>
+          {q?.tot && (
+            <p className="rounded-xl bg-raised p-2 text-sm">
+              🌍 Sezon (dünya): toplam OPR <b>{q.tot.value}</b> ({q.tot.rank}. / {q.count ?? '?'}) · Oto {q.auto?.value ?? '–'} · TeleOp {q.dc?.value ?? '–'} · Endgame {q.eg?.value ?? '–'}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {scouted.includes(n) && <button type="button" className="btn-primary min-h-[44px] px-3 text-sm" onClick={() => onOpenScouting?.(n)}>📝 Bizim scouting verimiz</button>}
+            <a className="btn-ghost min-h-[44px] px-3 text-sm" href={`https://ftcscout.org/teams/${n}`} target="_blank" rel="noopener noreferrer">FTCScout ↗</a>
+          </div>
+          {vidMsg && <p className="text-xs text-muted">{vidMsg}</p>}
+          {busy && !list.length && <p className="text-sm text-muted">FTCScout’tan yükleniyor…</p>}
+          {!busy && data && !list.length && <p className="text-sm text-muted">Bu sezon kayıtlı etkinliği yok.</p>}
+        </section>
+      )}
+      {n &&
+        list.map((e) => {
+          const ev = evs[e.code];
+          const ms = (ev?.matches || []).filter((m) => [...m.red.teams, ...m.blue.teams].includes(n));
+          const vids = videos.filter((v) => v.eventCode === e.code && !v.deleted);
+          return (
+            <section key={e.code} className="card grid gap-2">
+              <button type="button" className="grid gap-0.5 text-left" onClick={() => onOpenEvent(season, e.code)} title="Etkinliğin bütün takımları ve maçları">
+                <span className="text-lg font-extrabold">🏟 {e.name || ev?.name || e.code} <span className="text-xs font-normal text-muted">›</span></span>
+                <span className="text-xs text-muted">
+                  {e.start || ev?.start || ''} · {e.code}
+                  {e.rank ? ` · ${e.rank}. sıra` : ''}
+                  {e.wins != null ? ` · ${e.wins}-${e.losses}-${e.ties}` : ''}
+                  {e.opr != null ? ` · OPR ${e.opr}` : ''}
+                  {vids.length ? ' · 📹 video var' : ''}
+                </span>
+              </button>
+              {!ev && <p className="text-sm text-muted">Maçlar yükleniyor…</p>}
+              {ev && !ms.length && <p className="text-sm text-muted">{ev.failed ? 'Maçlar FTCScout’tan alınamadı.' : 'Maç programı yok.'}</p>}
+              {ms.map((m) => (
+                <MatchRow key={m.key} m={m} onOpen={(x) => onMatch({ ...x, _ev: { code: e.code, season } })} mine={n} hasVideo={!!videoFor(vids, m)} />
+              ))}
+            </section>
+          );
+        })}
     </div>
   );
 }
