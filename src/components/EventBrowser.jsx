@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { cachedTeamNames, cachedTeamSeason, lastEventPref, loadTeamNames, loadTeamSeason } from '../lib/ftcscout.js';
 import { useFtcEvent } from './FtcScoutInfo.jsx';
+import { findEventVideos } from '../lib/ytfind.js';
 
 /**
  * 🏟 Etkinlik gezgini (The Blue Alliance benzeri):
@@ -67,6 +68,7 @@ export function videoFor(videos, m) {
     if (!a || !Number.isFinite(v.anchorSec)) continue;
     const sec = v.anchorSec + (t - a) / 1000;
     if (sec < -60) continue; // bu video o maçtan sonra başlamış
+    if (v.durationSec && sec > v.durationSec + 60) continue; // video o maçtan önce bitmiş
     const d = Math.abs(t - a);
     if (!best || d < best.d) best = { v, sec: Math.max(0, Math.round(sec - LEAD)), d };
   }
@@ -126,6 +128,55 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
   const [names, setNames] = useState(cachedTeamNames);
   const [onlyMine, setOnlyMine] = useState(false);
   const evVideos = useMemo(() => videos.filter((v) => v.eventCode === ev?.code && !v.deleted), [videos, ev?.code]);
+  const [finder, setFinder] = useState({ busy: false, log: [], others: [], msg: '' });
+
+  /** YouTube'da etkinlik yayınını bulup maçları yerleştirir; bulunanlar ekipçe paylaşılan video ayarı olur */
+  async function autoFind(manual) {
+    if (!ev?.code || finder.busy) return;
+    const gate = `bb2.ytauto.${ev.season}.${ev.code}`;
+    try {
+      localStorage.setItem(gate, new Date().toISOString());
+    } catch { /* dolu */ }
+    setFinder({ busy: true, log: [], others: [], msg: '' });
+    let link = '';
+    try {
+      link = JSON.parse(localStorage.getItem('bb2.stream.link')) || '';
+    } catch { /* yok */ }
+    try {
+      const r = await findEventVideos(ev, { extraLinks: [link], onLog: (l) => setFinder((f) => ({ ...f, log: [...f.log, l] })) });
+      let skip = [];
+      try {
+        skip = JSON.parse(localStorage.getItem('bb2.ytauto.skip')) || [];
+      } catch { /* yok */ }
+      const now = new Date().toISOString();
+      let added = 0;
+      for (const p of r.placed) {
+        const id = `vid:${ev.code}:${p.id}`;
+        if (evVideos.some((v) => v.id === id || (v.videoId === p.id && !v.autoFound))) continue; // zaten var / elle ayarlı
+        if (skip.includes(id) && !manual) continue; // daha önce silinmiş
+        await onSave({ id, kind: 'evvideo', season: ev.season, eventCode: ev.code, videoId: p.id, title: (p.title || '').slice(0, 60), anchorLabel: 'Yayın başı', anchorAt: p.start, anchorSec: 0, durationSec: p.lengthSec || null, autoFound: true, by: by || 'otomatik', createdAt: now, updatedAt: now });
+        added++;
+      }
+      setFinder((f) => ({
+        ...f,
+        busy: false,
+        others: r.others,
+        msg: r.placed.length ? `✅ ${r.placed.length} yayın bulundu, ${r.coveredCount}/${r.timed} maç videoya yerleştirildi${added ? '' : ' (zaten kayıtlıydı)'}.` : r.others.length ? 'Maç saatleriyle eşleşen canlı yayın kaydı bulunamadı. Aşağıdaki videolardan biri doğruysa seçip bir maçın anını işaretleyin.' : 'YouTube’da bu etkinliğin yayını bulunamadı. Linki elle ekleyebilirsiniz.',
+      }));
+    } catch (e) {
+      setFinder((f) => ({ ...f, busy: false, msg: `Otomatik bulma başarısız: ${e.message}` }));
+    }
+  }
+  // Etkinlik açılınca, videosu yoksa kendiliğinden ara (cihaz başına 6 saatte bir)
+  useEffect(() => {
+    if (!ev?.code || evVideos.length || !(ev.matches || []).some((m) => m.time)) return;
+    let last = 0;
+    try {
+      last = Date.parse(localStorage.getItem(`bb2.ytauto.${ev.season}.${ev.code}`) || '') || 0;
+    } catch { /* yok */ }
+    if (Date.now() - last > 6 * 3600e3) autoFind(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ev?.code, ev?.matches?.length, evVideos.length]);
 
   useEffect(() => {
     if (ev?.code && !code) setCode(ev.code);
@@ -213,7 +264,7 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
         </section>
       )}
 
-      {ev?.code && !team && view === 'video' && <VideoSettings ev={ev} videos={evVideos} onSave={onSave} by={by} />}
+      {ev?.code && !team && view === 'video' && <VideoSettings ev={ev} videos={evVideos} onSave={onSave} by={by} finder={finder} onAuto={() => autoFind(true)} />}
 
       {match && (
         <MatchModal
@@ -341,7 +392,7 @@ function MatchModal({ m, names, videos, onSave, onClose, onTeam, onSetup }) {
           </div>
         ) : (
           <button type="button" className="mb-3 w-full rounded-xl border-2 border-dashed border-line p-3 text-sm text-muted" onClick={onSetup}>
-            📹 Bu maçın videosu için etkinliğin YouTube yayınını bir kez ayarlayın →
+            📹 Bu maçın videosu henüz yok – YouTube’da otomatik aramak ya da elle ayarlamak için dokunun →
           </button>
         )}
         <div className="grid gap-2">
@@ -354,7 +405,7 @@ function MatchModal({ m, names, videos, onSave, onClose, onTeam, onSetup }) {
   );
 }
 
-function VideoSettings({ ev, videos, onSave, by }) {
+function VideoSettings({ ev, videos, onSave, by, finder = {}, onAuto }) {
   const played = (ev.matches || []).filter((m) => m.time);
   const [link, setLink] = useState(() => {
     try {
@@ -383,6 +434,23 @@ function VideoSettings({ ev, videos, onSave, by }) {
   return (
     <section className="card grid gap-3">
       <h3 className="font-bold">📹 Etkinlik videosu</h3>
+      <div className="grid gap-2 rounded-xl bg-raised p-3">
+        <p className="text-sm">🤖 <b>Otomatik:</b> YouTube’da etkinliğin yayını aranır (FTCScout’taki resmi link, ekibin yayın linki ve etkinlik adıyla arama). Bulunan yayının başlama saatinden bütün maçların videodaki yeri hesaplanır.</p>
+        <button type="button" className="btn-primary" disabled={finder.busy} onClick={onAuto}>{finder.busy ? '⏳ YouTube’da aranıyor…' : '🔎 YouTube’da otomatik bul'}</button>
+        {finder.log?.length > 0 && <ul className="text-xs text-muted">{finder.log.map((l, i) => <li key={i}>• {l}</li>)}</ul>}
+        {finder.msg && <p className="text-sm font-bold">{finder.msg}</p>}
+        {finder.others?.length > 0 && (
+          <div className="grid gap-1">
+            <span className="text-xs text-muted">Bulunan diğer videolar (saat bilgisi yok – seçip aşağıda bir maçın anını işaretleyin):</span>
+            {finder.others.map((o) => (
+              <button key={o.id} type="button" className="rounded-lg bg-surface p-2 text-left text-xs" onClick={() => setLink(`https://youtu.be/${o.id}`)}>
+                ▶ {o.title || o.id}{o.channel ? ` · ${o.channel}` : ''}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <p className="text-sm font-bold">✍️ Elle ayar</p>
       <p className="text-sm text-muted">FTC yayınları gün boyu tek parça. Bir maçın videoda hangi anda başladığını bir kez işaretleyin; diğer bütün maçlar FTCScout’taki gerçek başlama saatlerinden hesaplanıp kendi başlangıcından açılır. Ayar ekipçe paylaşılır.</p>
       <ol className="list-decimal pl-5 text-sm text-muted">
         <li>YouTube’da yayını açın, bir maçın başladığı anda durdurun.</li>
@@ -413,9 +481,18 @@ function VideoSettings({ ev, videos, onSave, by }) {
           <span className="text-sm font-bold">Kayıtlı videolar</span>
           {videos.map((v) => (
             <div key={v.id} className="flex items-center gap-2 rounded-xl bg-raised p-2 text-sm">
-              <span className="min-w-0 flex-1 truncate">▶ {v.title || v.videoId} · {v.anchorLabel} = {fmtSec(v.anchorSec)}{v.by ? ` · ${v.by}` : ''}</span>
+              <span className="min-w-0 flex-1 truncate">{v.autoFound ? '🤖' : '▶'} {v.title || v.videoId} · {v.autoFound ? `yayın ${hm(v.anchorAt)}’da başladı` : `${v.anchorLabel} = ${fmtSec(v.anchorSec)}`}{v.by ? ` · ${v.by}` : ''}</span>
               <a className="text-xs underline" href={`https://www.youtube.com/watch?v=${v.videoId}&t=${Math.round(v.anchorSec)}s`} target="_blank" rel="noopener noreferrer">Kontrol ↗</a>
-              <button type="button" className="px-1 text-muted" aria-label="Videoyu sil" onClick={() => confirm('Bu video ayarı silinsin mi?') && onSave({ ...v, deleted: true, updatedAt: new Date().toISOString() })}>🗑</button>
+              <button type="button" className="px-1 text-muted" aria-label="Videoyu sil" onClick={() => {
+                if (!confirm('Bu video ayarı silinsin mi?')) return;
+                if (v.autoFound) {
+                  try {
+                    const k = JSON.parse(localStorage.getItem('bb2.ytauto.skip')) || [];
+                    localStorage.setItem('bb2.ytauto.skip', JSON.stringify([...k, v.id].slice(-50)));
+                  } catch { /* dolu */ }
+                }
+                onSave({ ...v, deleted: true, updatedAt: new Date().toISOString() });
+              }}>🗑</button>
             </div>
           ))}
           <p className="text-xs text-muted">Birden çok video (ör. her gün ayrı yayın) eklenebilir; her maç için en yakın video seçilir.</p>

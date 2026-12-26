@@ -53,7 +53,22 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/' || url.pathname === '/health')
-        return json({ ok: true, app: 'biobuzz-scout-sync', version: 5, config: { token: !!env.GITHUB_TOKEN, owner: env.DATA_OWNER || null, repo: env.DATA_REPO || null, allowedOrigin: env.ALLOWED_ORIGIN || null } });
+        return json({ ok: true, app: 'biobuzz-scout-sync', version: 6, yt: true, config: { token: !!env.GITHUB_TOKEN, owner: env.DATA_OWNER || null, repo: env.DATA_REPO || null, allowedOrigin: env.ALLOWED_ORIGIN || null } });
+      if (request.method === 'GET' && url.pathname === '/yt') {
+        // Etkinlik videosu bulma: YouTube izleme ve arama sayfalarını getirir (yalnızca bu iki sayfa).
+        // Tarayıcı CORS yüzünden YouTube'u doğrudan okuyamaz; ayrıştırma uygulamada yapılır.
+        const v = url.searchParams.get('v');
+        const q = url.searchParams.get('q');
+        let target = null;
+        if (v && /^[\w-]{6,20}$/.test(v)) target = `https://www.youtube.com/watch?v=${v}&hl=en`;
+        else if (q && q.length <= 120) target = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&hl=en`;
+        if (!target) return json({ error: 'v veya q gerekli' }, 400);
+        const r = await fetch(target, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9', Cookie: 'CONSENT=YES+1; SOCS=CAI' },
+          cf: { cacheTtl: 600 },
+        });
+        return new Response(r.body, { status: r.status, headers: { ...cors, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=600' } });
+      }
       if (!env.GITHUB_TOKEN || !env.DATA_OWNER || !env.DATA_REPO) return json({ error: 'Worker ayarları eksik (GITHUB_TOKEN / DATA_OWNER / DATA_REPO)' }, 500);
       if (request.method === 'GET' && url.pathname === '/data') {
         // Dosyayı okumadan/ayrıştırmadan akış olarak ilet (CPU ≈ 0); uygulama zaten normalize ediyor

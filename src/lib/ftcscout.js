@@ -184,6 +184,9 @@ export async function loadEvent(season, code) {
     start: info?.start || cached?.start || null,
     end: info?.end || cached?.end || null,
     hasMatches: info ? !!info.hasMatches : cached?.hasMatches ?? null,
+    // Resmi yayın linkleri (etkinlik videosu otomatik bulma için)
+    streams: info ? [info.liveStreamURL, ...(info.webcasts || []).map((w) => w?.url || w), ...Object.values(info.livestreamsByDay || {}).flat()].filter((x) => typeof x === 'string' && x) : cached?.streams || [],
+    timezone: info?.timezone || cached?.timezone || null,
     fetchedAt: new Date().toISOString(),
     // Gelmeyen kısım için son kayıtlı hali kullan
     matches: matches ?? cached?.matches ?? [],
