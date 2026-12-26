@@ -117,6 +117,7 @@ export const SLIDES = [
       'Liste, galeri ve ısı haritası görünümleri.',
       'Takım kartı: tahmini puan, otonom, TeleOp, isabet ve güçlü yönler.',
       'FTCScout geçmişi ve resmi maç kaydı otomatik gelir.',
+      '🏟 Etkinlik: bütün takımlar ve maçlar; maça dokununca video o maçın başından açılır.',
       'Rakip raporu yazdırılabilir ya da PDF olarak kaydedilebilir.',
     ],
     tip: 'Takıma dokunarak profilini açın.',

@@ -66,6 +66,7 @@ export function describe(prev, next) {
   if (kind === 'announce') return prev ? null : `${next.urgent ? '🚨 acil ' : ''}duyuru yaptı: “${String(next.text || '').slice(0, 60)}”`;
   if (kind === 'judgeqa') return prev ? null : 'bir jüri sorusunu cevapladı';
   if (kind === 'plan') return prev ? (next.done && !prev.done ? `“${next.title}” plan maddesini tamamladı` : null) : `📅 plana ekledi: “${next.title}”`;
+  if (kind === 'evvideo') return prev ? (next.deleted ? 'bir maç videosu ayarını sildi' : null) : `📹 ${next.eventCode} için maç videosu ekledi`;
   if (kind === 'part') {
     if (!prev) return `📦 ${next.name} parçasını ekledi`;
     if ((next.qty || 0) <= (next.min || 0) && (prev.qty || 0) > (prev.min || 0)) return `⚠ ${next.name} azaldı (${next.qty} kaldı)`;

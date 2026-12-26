@@ -1,0 +1,426 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { cachedTeamNames, cachedTeamSeason, lastEventPref, loadTeamNames, loadTeamSeason } from '../lib/ftcscout.js';
+import { useFtcEvent } from './FtcScoutInfo.jsx';
+
+/**
+ * 🏟 Etkinlik gezgini (The Blue Alliance benzeri):
+ *   takımlar → takım sayfası (FTCScout bilgisi + bu etkinlikteki maçları) → maç sayfası (skor dökümü + video)
+ * FTC yayınları gün boyu tek parça olduğu için maç videosu, tek bir "bu maç videoda şu anda başladı" işaretinden
+ * ve FTCScout'taki gerçek maç başlama saatlerinden hesaplanır (YouTube ?start=). Video ayarları ekipçe paylaşılır
+ * (oda kaydı kind:'evvideo').
+ */
+const LEAD = 10; // maç başlamadan kaç saniye önceden açılsın
+const defaultSeason = () => {
+  const d = new Date();
+  return d.getMonth() >= 7 ? d.getFullYear() : d.getFullYear() - 1;
+};
+const rand = () => Math.random().toString(36).slice(2, 10);
+const hm = (iso) => {
+  try {
+    return new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+};
+const fmtSec = (s) => {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const x = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+};
+/** "1:02:03", "62:03", "3723", "1h2m3s" → saniye */
+export function parseTime(t) {
+  const s = String(t || '').trim().toLowerCase();
+  if (!s) return null;
+  const hms = s.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+  if (hms && (hms[1] || hms[2] || hms[3])) return (+hms[1] || 0) * 3600 + (+hms[2] || 0) * 60 + (+hms[3] || 0);
+  const parts = s.split(':').map((x) => Number(x));
+  if (parts.some((x) => !Number.isFinite(x))) return null;
+  return parts.reduce((a, b) => a * 60 + b, 0);
+}
+/** YouTube linkinden video kimliği ve (varsa) ?t= başlangıç saniyesi */
+export function parseYouTube(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  let u;
+  try {
+    u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.replace(/^www\.|^m\./, '');
+  let id = null;
+  if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
+  else if (host.endsWith('youtube.com')) id = u.searchParams.get('v') || (u.pathname.match(/^\/(live|embed|shorts)\/([\w-]{6,})/) || [])[2];
+  if (!id || !/^[\w-]{6,20}$/.test(id)) return null;
+  const t = u.searchParams.get('t') || u.searchParams.get('start');
+  return { id, t: t != null ? parseTime(t) : null };
+}
+/** Bir maç için en uygun video ve videodaki saniye */
+export function videoFor(videos, m) {
+  const t = Date.parse(m?.time || '');
+  if (!t) return null;
+  let best = null;
+  for (const v of videos) {
+    const a = Date.parse(v.anchorAt || '');
+    if (!a || !Number.isFinite(v.anchorSec)) continue;
+    const sec = v.anchorSec + (t - a) / 1000;
+    if (sec < -60) continue; // bu video o maçtan sonra başlamış
+    const d = Math.abs(t - a);
+    if (!best || d < best.d) best = { v, sec: Math.max(0, Math.round(sec - LEAD)), d };
+  }
+  return best;
+}
+
+function Score({ side, color, win, onTeam, names }) {
+  return (
+    <div className={`grid gap-1 rounded-xl p-2 ${color === 'red' ? 'bg-red-alliance/15' : 'bg-blue-alliance/15'} ${win ? 'ring-2 ring-ok' : ''}`}>
+      <div className="flex items-baseline justify-between gap-2">
+        <div className="flex flex-wrap gap-1">
+          {side.teams.map((t) => (
+            <button key={t} type="button" className="rounded-lg bg-raised px-2 py-1 text-sm font-bold" onClick={() => onTeam?.(t)} title={names?.[t]?.name || ''}>
+              #{t}
+            </button>
+          ))}
+        </div>
+        <b className={`text-3xl tabular-nums ${color === 'red' ? 'text-red-alliance' : 'text-blue-alliance'}`}>{side.score ?? '–'}</b>
+      </div>
+      {side.score != null && <div className="text-xs text-muted">Oto {side.auto ?? '–'} · TeleOp {side.tele ?? '–'} · ceza +{side.pen ?? 0}{side.bonusRp?.length ? ` · ${side.bonusRp.length} bonus RP` : ''}</div>}
+    </div>
+  );
+}
+
+function MatchRow({ m, onOpen, mine, hasVideo }) {
+  const rw = m.played && m.red.score != null && m.red.score > m.blue.score;
+  const bw = m.played && m.blue.score != null && m.blue.score > m.red.score;
+  return (
+    <button type="button" onClick={() => onOpen(m)} className="grid w-full grid-cols-[4.6rem_1fr_auto] items-center gap-2 rounded-xl bg-raised p-2 text-left">
+      <span className="text-sm font-extrabold">{m.label}<span className="block text-[11px] font-normal text-muted">{hm(m.time)}</span></span>
+      <span className="grid gap-0.5 text-xs">
+        <span className={`truncate ${rw ? 'font-bold' : ''}`}><span className="text-red-alliance">●</span> {m.red.teams.map((t) => (t === mine ? `[${t}]` : t)).join(' · ')}</span>
+        <span className={`truncate ${bw ? 'font-bold' : ''}`}><span className="text-blue-alliance">●</span> {m.blue.teams.map((t) => (t === mine ? `[${t}]` : t)).join(' · ')}</span>
+      </span>
+      <span className="text-right text-sm tabular-nums">
+        {m.played && m.red.score != null ? (
+          <>
+            <b className="text-red-alliance">{m.red.score}</b>–<b className="text-blue-alliance">{m.blue.score}</b>
+          </>
+        ) : (
+          <span className="text-muted">—</span>
+        )}
+        {hasVideo && <span className="block text-[11px]">▶ video</span>}
+      </span>
+    </button>
+  );
+}
+
+export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted = [], onOpenScouting }) {
+  const ftc = useFtcEvent();
+  const ev = ftc.ev;
+  const [code, setCode] = useState(ev?.code || '');
+  const [season, setSeason] = useState(() => lastEventPref().season || defaultSeason());
+  const [view, setView] = useState('teams'); // teams | matches | video
+  const [team, setTeam] = useState(null);
+  const [match, setMatch] = useState(null);
+  const [names, setNames] = useState(cachedTeamNames);
+  const [onlyMine, setOnlyMine] = useState(false);
+  const evVideos = useMemo(() => videos.filter((v) => v.eventCode === ev?.code && !v.deleted), [videos, ev?.code]);
+
+  useEffect(() => {
+    if (ev?.code && !code) setCode(ev.code);
+    if (!ev?.teams?.length) return;
+    const need = ev.teams.map((t) => t.number).filter((n) => !names[n]);
+    if (need.length) loadTeamNames(need, setNames).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ev?.code, ev?.teams?.length]);
+
+  const matches = ev?.matches || [];
+  const openTeam = (n) => {
+    setMatch(null);
+    setTeam(String(n));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="grid gap-3">
+      <section className="card grid gap-2">
+        <h2 className="text-lg font-bold">🏟 Etkinlik</h2>
+        <div className="grid grid-cols-[72px_1fr_auto] gap-2">
+          <input className="input" inputMode="numeric" value={season} onChange={(e) => setSeason(Number(e.target.value.replace(/\D/g, '')) || '')} aria-label="Sezon" />
+          <input className="input uppercase" placeholder="Etkinlik kodu (örn. TRTUQ2)" value={code} onChange={(e) => setCode(e.target.value.toUpperCase().trim())} aria-label="Etkinlik kodu" />
+          <button type="button" className="btn-primary px-3" disabled={!code || ftc.busy} onClick={() => ftc.load(season, code)}>{ftc.busy ? '⏳' : 'Getir'}</button>
+        </div>
+        {ftc.err && <p className="text-sm text-bad">{ftc.err}</p>}
+        {ev?.code && (
+          <p className="text-sm">
+            <b>{ev.name || ev.code}</b> · {ev.teams?.length || 0} takım · {matches.filter((m) => m.played).length}/{matches.length} maç
+            <a className="ml-2 text-xs underline" href={`https://ftcscout.org/events/${ev.season}/${ev.code}`} target="_blank" rel="noopener noreferrer">FTCScout ↗</a>
+          </p>
+        )}
+        {ev?.code && (
+          <div className="grid grid-cols-3 gap-1 rounded-2xl bg-surface p-1">
+            {[['teams', '👥 Takımlar'], ['matches', '🏁 Maçlar'], ['video', `📹 Video${evVideos.length ? ` (${evVideos.length})` : ''}`]].map(([k, l]) => (
+              <button key={k} type="button" className={`min-h-[40px] rounded-xl text-sm font-bold ${view === k && !team ? 'bg-accent text-accent-fg' : 'text-muted'}`} onClick={() => (setTeam(null), setView(k))}>{l}</button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {ev?.code && team && (
+        <TeamPage
+          n={team}
+          ev={ev}
+          names={names}
+          videos={evVideos}
+          onBack={() => setTeam(null)}
+          onMatch={setMatch}
+          scouted={scouted.includes(team)}
+          onOpenScouting={() => onOpenScouting?.(team)}
+        />
+      )}
+
+      {ev?.code && !team && view === 'teams' && (
+        <section className="card grid gap-1.5">
+          {!ev.teams?.length && <p className="text-sm text-muted">Bu etkinlikte takım listesi yok.</p>}
+          {(ev.teams || []).map((t) => (
+            <button key={t.number} type="button" onClick={() => openTeam(t.number)} className={`grid grid-cols-[2rem_auto_1fr_auto] items-center gap-2 rounded-xl p-2 text-left ${t.number === String(myTeam) ? 'bg-accent/15' : 'bg-raised'}`}>
+              <span className="text-sm font-extrabold text-muted">{t.rank ?? '–'}.</span>
+              {names[t.number]?.avatar ? <img src={names[t.number].avatar} alt="" className="h-8 w-8 rounded-lg bg-white object-contain" /> : <span className="grid h-8 w-8 place-items-center rounded-lg bg-surface text-xs">🤖</span>}
+              <span className="min-w-0">
+                <b className="block truncate">#{t.number} {names[t.number]?.name || ''}</b>
+                <span className="block truncate text-xs text-muted">{t.wins != null ? `${t.wins}-${t.losses ?? 0}-${t.ties ?? 0}` : ''}{names[t.number]?.city ? ` · ${names[t.number].city}` : ''}{scouted.includes(t.number) ? ' · 📝 scouting var' : ''}</span>
+              </span>
+              <span className="text-right text-xs tabular-nums text-muted">{t.opr != null ? <>OPR<b className="block text-base text-fg">{t.opr}</b></> : ''}</span>
+            </button>
+          ))}
+        </section>
+      )}
+
+      {ev?.code && !team && view === 'matches' && (
+        <section className="card grid gap-1.5">
+          {myTeam && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" className="h-5 w-5" checked={onlyMine} onChange={(e) => setOnlyMine(e.target.checked)} /> Yalnızca #{myTeam} maçları
+            </label>
+          )}
+          {matches
+            .filter((m) => !onlyMine || [...m.red.teams, ...m.blue.teams].includes(String(myTeam)))
+            .map((m) => (
+              <MatchRow key={m.key} m={m} onOpen={setMatch} mine={String(myTeam)} hasVideo={!!videoFor(evVideos, m)} />
+            ))}
+          {!matches.length && <p className="text-sm text-muted">FTCScout’ta maç programı yok.</p>}
+        </section>
+      )}
+
+      {ev?.code && !team && view === 'video' && <VideoSettings ev={ev} videos={evVideos} onSave={onSave} by={by} />}
+
+      {match && (
+        <MatchModal
+          m={match}
+          ev={ev}
+          names={names}
+          videos={evVideos}
+          onSave={onSave}
+          onClose={() => setMatch(null)}
+          onTeam={openTeam}
+          onSetup={() => (setMatch(null), setTeam(null), setView('video'))}
+        />
+      )}
+    </div>
+  );
+}
+
+function TeamPage({ n, ev, names, videos, onBack, onMatch, scouted, onOpenScouting }) {
+  const [data, setData] = useState(() => cachedTeamSeason(ev.season, n));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let off = false;
+    setBusy(true);
+    loadTeamSeason(ev.season, n)
+      .then((d) => !off && setData(d))
+      .catch(() => {})
+      .finally(() => !off && setBusy(false));
+    return () => {
+      off = true;
+    };
+  }, [ev.season, n]);
+  const st = (ev.teams || []).find((t) => t.number === n);
+  const ms = (ev.matches || []).filter((m) => [...m.red.teams, ...m.blue.teams].includes(n));
+  const nm = names[n] || {};
+  const info = data?.info || {};
+  const q = data?.quick;
+  return (
+    <section className="card grid gap-3">
+      <button type="button" className="btn-ghost justify-self-start px-3 text-sm" onClick={onBack}>← Takımlar</button>
+      <div className="flex items-center gap-3">
+        {nm.avatar ? <img src={nm.avatar} alt="" className="h-16 w-16 rounded-2xl bg-white object-contain" /> : <span className="grid h-16 w-16 place-items-center rounded-2xl bg-raised text-3xl">🤖</span>}
+        <div className="min-w-0">
+          <h2 className="text-2xl font-extrabold">#{n} {info.name || nm.name || ''}</h2>
+          <p className="text-sm text-muted">{[info.school || nm.school, info.city || nm.city, info.country].filter(Boolean).join(' · ')}{info.rookieYear ? ` · çaylak yılı ${info.rookieYear}` : ''}</p>
+        </div>
+      </div>
+      <div className="grid grid-cols-4 gap-2 text-center">
+        {[
+          ['Sıra', st?.rank ?? '–'],
+          ['G-M-B', st?.wins != null ? `${st.wins}-${st.losses ?? 0}-${st.ties ?? 0}` : '–'],
+          ['OPR', st?.opr ?? '–'],
+          ['RP', st?.rp ?? '–'],
+        ].map(([l, v]) => (
+          <div key={l} className="rounded-xl bg-raised p-2">
+            <div className="text-lg font-extrabold tabular-nums">{v}</div>
+            <div className="text-[11px] text-muted">{l}</div>
+          </div>
+        ))}
+      </div>
+      {q?.tot && (
+        <p className="rounded-xl bg-raised p-2 text-sm">
+          🌍 Sezon (dünya): toplam OPR <b>{q.tot.value}</b> ({q.tot.rank}. / {q.count ?? '?'}) · Oto {q.auto?.value ?? '–'} · TeleOp {q.dc?.value ?? '–'} · Endgame {q.eg?.value ?? '–'}
+        </p>
+      )}
+      {busy && !data && <p className="text-sm text-muted">FTCScout’tan yükleniyor…</p>}
+      {data?.events?.length > 1 && (
+        <details className="rounded-xl bg-raised/60 p-2">
+          <summary className="cursor-pointer select-none text-sm font-bold">📅 Sezondaki etkinlikleri ({data.events.length})</summary>
+          <div className="mt-2 grid gap-1 text-sm">
+            {data.events.map((e) => (
+              <div key={e.code} className="flex justify-between gap-2">
+                <span className="truncate">{e.name || e.code}</span>
+                <span className="tabular-nums text-muted">{e.rank ? `${e.rank}.` : ''} {e.wins != null ? `${e.wins}-${e.losses}-${e.ties}` : ''} {e.opr != null ? `OPR ${e.opr}` : ''}</span>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {scouted && <button type="button" className="btn-primary min-h-[44px] px-3 text-sm" onClick={onOpenScouting}>📝 Bizim scouting verimiz</button>}
+        <a className="btn-ghost min-h-[44px] px-3 text-sm" href={`https://ftcscout.org/teams/${n}`} target="_blank" rel="noopener noreferrer">FTCScout ↗</a>
+      </div>
+      <h3 className="font-bold">🏁 Bu etkinlikteki maçları ({ms.length})</h3>
+      <div className="grid gap-1.5">
+        {ms.map((m) => (
+          <MatchRow key={m.key} m={m} onOpen={onMatch} mine={n} hasVideo={!!videoFor(videos, m)} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function MatchModal({ m, names, videos, onSave, onClose, onTeam, onSetup }) {
+  const vf = videoFor(videos, m);
+  const nudge = async (d) => {
+    if (!vf) return;
+    await onSave({ ...vf.v, anchorSec: Math.max(0, (vf.v.anchorSec || 0) + d), updatedAt: new Date().toISOString() });
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center" role="dialog" aria-modal="true" aria-label={`${m.label} maçı`} onClick={onClose}>
+      <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-surface p-4 sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h2 className="text-xl font-extrabold">{m.label} <span className="text-sm font-normal text-muted">{hm(m.time)}</span></h2>
+          <button type="button" className="btn-ghost min-h-[40px] px-3 text-sm" onClick={onClose}>Kapat</button>
+        </div>
+        {vf ? (
+          <div className="mb-3 grid gap-2">
+            <div className="relative w-full overflow-hidden rounded-xl bg-black" style={{ aspectRatio: '16 / 9' }}>
+              <iframe
+                key={`${vf.v.videoId}-${vf.sec}`}
+                title={`${m.label} videosu`}
+                src={`https://www.youtube.com/embed/${vf.v.videoId}?start=${vf.sec}&autoplay=1&rel=0&playsinline=1`}
+                className="absolute inset-0 h-full w-full"
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                allowFullScreen
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-muted">Videoda {fmtSec(vf.sec)}{vf.v.title ? ` · ${vf.v.title}` : ''}</span>
+              <a className="btn-ghost min-h-[36px] px-2 text-xs" href={`https://www.youtube.com/watch?v=${vf.v.videoId}&t=${vf.sec}s`} target="_blank" rel="noopener noreferrer">YouTube’da aç ↗</a>
+              <span className="ml-auto text-muted">Erken/geç mi?</span>
+              <button type="button" className="btn-ghost min-h-[36px] px-2 text-xs" onClick={() => nudge(-5)} title="Bu videodaki bütün maçları 5 sn öne al">⏪ 5 sn</button>
+              <button type="button" className="btn-ghost min-h-[36px] px-2 text-xs" onClick={() => nudge(5)} title="Bu videodaki bütün maçları 5 sn ileri al">5 sn ⏩</button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" className="mb-3 w-full rounded-xl border-2 border-dashed border-line p-3 text-sm text-muted" onClick={onSetup}>
+            📹 Bu maçın videosu için etkinliğin YouTube yayınını bir kez ayarlayın →
+          </button>
+        )}
+        <div className="grid gap-2">
+          <Score side={m.red} color="red" win={m.played && m.red.score > m.blue.score} onTeam={(t) => (onClose(), onTeam(t))} names={names} />
+          <Score side={m.blue} color="blue" win={m.played && m.blue.score > m.red.score} onTeam={(t) => (onClose(), onTeam(t))} names={names} />
+        </div>
+        <p className="mt-2 text-xs text-muted">Takım numarasına dokunarak takım sayfasına gidin.</p>
+      </div>
+    </div>
+  );
+}
+
+function VideoSettings({ ev, videos, onSave, by }) {
+  const played = (ev.matches || []).filter((m) => m.time);
+  const [link, setLink] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('bb2.stream.link')) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [anchor, setAnchor] = useState(played.find((m) => m.played)?.key || played[0]?.key || '');
+  const [time, setTime] = useState('');
+  const [title, setTitle] = useState('');
+  const yt = parseYouTube(link);
+  useEffect(() => {
+    if (yt?.t != null) setTime(fmtSec(yt.t));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [link]);
+  const am = played.find((m) => m.key === anchor);
+  const sec = parseTime(time);
+  const ok = yt && am && sec != null;
+  const add = async () => {
+    if (!ok) return;
+    await onSave({ id: `vid:${rand()}`, kind: 'evvideo', season: ev.season, eventCode: ev.code, videoId: yt.id, title: title.trim().slice(0, 40), anchorLabel: am.label, anchorAt: am.time, anchorSec: sec, by, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    setTime('');
+    setTitle('');
+  };
+  return (
+    <section className="card grid gap-3">
+      <h3 className="font-bold">📹 Etkinlik videosu</h3>
+      <p className="text-sm text-muted">FTC yayınları gün boyu tek parça. Bir maçın videoda hangi anda başladığını bir kez işaretleyin; diğer bütün maçlar FTCScout’taki gerçek başlama saatlerinden hesaplanıp kendi başlangıcından açılır. Ayar ekipçe paylaşılır.</p>
+      <ol className="list-decimal pl-5 text-sm text-muted">
+        <li>YouTube’da yayını açın, bir maçın başladığı anda durdurun.</li>
+        <li>“Paylaş” → “Başlangıç zamanı”nı işaretleyip linki kopyalayın ve aşağıya yapıştırın (süre kendiliğinden gelir) – ya da süreyi elle yazın.</li>
+        <li>O maçı listeden seçip kaydedin.</li>
+      </ol>
+      <input className="input" placeholder="YouTube linki (örn. https://youtu.be/…?t=3725)" value={link} onChange={(e) => setLink(e.target.value)} aria-label="YouTube linki" />
+      {link && !yt && <p className="text-sm text-bad">YouTube linki tanınmadı.</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <label className="grid gap-1 text-xs text-muted">
+          Hangi maç?
+          <select className="input" value={anchor} onChange={(e) => setAnchor(e.target.value)} aria-label="Referans maç">
+            {played.map((m) => (
+              <option key={m.key} value={m.key}>{m.label} · {hm(m.time)}</option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs text-muted">
+          Videoda başladığı an
+          <input className="input" placeholder="1:02:05" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Videodaki başlangıç zamanı" />
+        </label>
+      </div>
+      <input className="input" placeholder="Not (isteğe bağlı, örn. 1. gün, Saha 2)" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Video notu" />
+      {ok && <p className="text-xs text-muted">{am.label} → videoda {fmtSec(sec)}. Örneğin bir sonraki maç yaklaşık {fmtSec(sec + ((Date.parse(played[played.indexOf(am) + 1]?.time || am.time) - Date.parse(am.time)) / 1000))} civarında açılacak.</p>}
+      <button type="button" className="btn-primary" disabled={!ok} onClick={add}>💾 Videoyu kaydet</button>
+      {videos.length > 0 && (
+        <div className="grid gap-1.5">
+          <span className="text-sm font-bold">Kayıtlı videolar</span>
+          {videos.map((v) => (
+            <div key={v.id} className="flex items-center gap-2 rounded-xl bg-raised p-2 text-sm">
+              <span className="min-w-0 flex-1 truncate">▶ {v.title || v.videoId} · {v.anchorLabel} = {fmtSec(v.anchorSec)}{v.by ? ` · ${v.by}` : ''}</span>
+              <a className="text-xs underline" href={`https://www.youtube.com/watch?v=${v.videoId}&t=${Math.round(v.anchorSec)}s`} target="_blank" rel="noopener noreferrer">Kontrol ↗</a>
+              <button type="button" className="px-1 text-muted" aria-label="Videoyu sil" onClick={() => confirm('Bu video ayarı silinsin mi?') && onSave({ ...v, deleted: true, updatedAt: new Date().toISOString() })}>🗑</button>
+            </div>
+          ))}
+          <p className="text-xs text-muted">Birden çok video (ör. her gün ayrı yayın) eklenebilir; her maç için en yakın video seçilir.</p>
+        </div>
+      )}
+    </section>
+  );
+}

@@ -272,3 +272,34 @@ export async function loadTeamSeason(season, teamNo) {
   } catch { /* dolu */ }
   return data;
 }
+
+/* ---------------- takım adları (etkinlik gezgini için, hafif önbellek) ---------------- */
+const NAMES_KEY = 'bb2.ftcnames';
+export function cachedTeamNames() {
+  try {
+    return JSON.parse(localStorage.getItem(NAMES_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+/** Verilen takımların adlarını (ve şehir, logo) FTCScout'tan alır; önbellekte olanları tekrar istemez */
+export async function loadTeamNames(numbers, onProgress) {
+  const cache = cachedTeamNames();
+  const todo = [...new Set(numbers.map(String))].filter((n) => !cache[n]);
+  let i = 0;
+  const worker = async () => {
+    while (i < todo.length) {
+      const n = todo[i++];
+      try {
+        const t = await get(`/teams/${n}`, 2, 30000);
+        cache[n] = { name: t.name || '', city: t.city || '', school: t.schoolName || '', rookie: t.rookieYear || null, avatar: t.avatar || null };
+      } catch { /* bu takım atlanır */ }
+      onProgress?.({ ...cache });
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker(), worker()]);
+  try {
+    localStorage.setItem(NAMES_KEY, JSON.stringify(cache));
+  } catch { /* dolu */ }
+  return cache;
+}

@@ -53,6 +53,7 @@ import { AnnouncementBanner, Announcements, Batteries, Checklists, DayPlan, Debr
 import { sigName } from './lib/domCustom.js';
 import { DraftSim, FinalRanking, MatchAnimator, PlayoffSim, RecordCheck } from './components/SimTools.jsx';
 import { LiveWatcher } from './components/LiveWatch.jsx';
+import EventBrowser from './components/EventBrowser.jsx';
 import { encodeRecord, roomRecords } from './lib/rooms.js';
 import { enqueue, loadLastSync, loadQueue, loadSession, loadToken, saveSession, subscribe, syncNow } from './lib/store.js';
 import {
@@ -352,6 +353,7 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
   const judgeAnswers = useMemo(() => allRecords.filter((r) => r.kind === 'judgeqa'), [allRecords]);
   const planItems = useMemo(() => allRecords.filter((r) => r.kind === 'plan'), [allRecords]);
   const parts = useMemo(() => allRecords.filter((r) => r.kind === 'part'), [allRecords]);
+  const evVideos = useMemo(() => allRecords.filter((r) => r.kind === 'evvideo'), [allRecords]);
   // FTCScout etkinliği (Simül./Yayın'da en son yüklenen; önbellekten, internetsiz de)
   const [ftcEv, setFtcEv] = useState(() => {
     const l = lastEventPref();
@@ -1193,20 +1195,23 @@ function Room({ session, prefs, setPrefs, account, setAccount, onPick, onLegacy,
         {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && <Box cid="teams.history" cname="FTCScout geçmişi"><FtcTeamHistory num={selectedTeam} /></Box>}
         {tab === 'teams' && selectedTeam && stats.some((t) => t.num === selectedTeam) && <Box cid="teams.official" cname="Resmi maç kaydı"><OfficialMatches num={selectedTeam} streamRecs={streamRecs} /></Box>}
         {tab === 'teams' && !selectedTeam && (
-          <div className="mb-3 grid grid-cols-4 gap-1 rounded-2xl bg-surface p-1">
+          <div className="mb-3 grid grid-cols-5 gap-1 rounded-2xl bg-surface p-1">
             {[
               ['list', '☰ Liste'],
+              ['event', '🏟 Etkinlik'],
               ['grid', '▦ Galeri'],
               ['heat', '🔥 Isı'],
               ['real', '📡 Gerçek'],
             ].map(([k, l]) => (
-              <button key={k} onClick={() => setTeamsView(k)} className={`min-h-[44px] rounded-xl text-sm font-bold ${teamsView === k ? 'bg-accent text-accent-fg' : 'text-muted'}`}>
+              <button key={k} onClick={() => setTeamsView(k)} className={`min-h-[44px] rounded-xl text-xs font-bold sm:text-sm ${teamsView === k ? 'bg-accent text-accent-fg' : 'text-muted'}`}>
                 {l}
               </button>
             ))}
           </div>
         )}
-        {tab === 'teams' && !selectedTeam && teamsView === 'real' ? (
+        {tab === 'teams' && !selectedTeam && teamsView === 'event' ? (
+          <EventBrowser videos={evVideos} onSave={saveTool} by={auth.adSoyad} myTeam={prefs.myTeam} scouted={stats.map((t) => String(t.num))} onOpenScouting={(n) => setSelectedTeam(stats.find((t) => String(t.num) === String(n))?.num ?? n)} />
+        ) : tab === 'teams' && !selectedTeam && teamsView === 'real' ? (
           <>
             <ScoutVsReal stats={stats} scoring={prefs.scoring} onOpen={setSelectedTeam} />
             <div className="mt-3">
