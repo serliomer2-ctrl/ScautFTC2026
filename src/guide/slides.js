@@ -119,6 +119,7 @@ export const SLIDES = [
       'FTCScout geçmişi ve resmi maç kaydı otomatik gelir.',
       '🏟 Etkinlik: bütün takımlar ve maçlar; yayın YouTube’da otomatik bulunur, maça dokununca video o maçın başından açılır.',
       '🤖 Takım: kod girmeden sezon, ödüller, puan grafiği, puan katkısı, partnerler ve karşılaştırma.',
+      '🔮 Maç tahmini, sıradaki maçlar, etkinlik rekorları ve maç tahmincisi.',
       'Rakip raporu yazdırılabilir ya da PDF olarak kaydedilebilir.',
     ],
     tip: 'Takıma dokunarak profilini açın.',

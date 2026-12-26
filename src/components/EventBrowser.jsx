@@ -4,6 +4,7 @@ import { useFtcEvent } from './FtcScoutInfo.jsx';
 import { findEventVideos } from '../lib/ytfind.js';
 import { AwardsList, CompareTeams, OprBreakdown, PartnersOpponents, PastSeasons, ScoreTrend, awardLabel, teamGames } from './TeamExtras.jsx';
 import { cachedEventAwards, loadEventAwards } from '../lib/ftcscout.js';
+import { eventSigma, predictMatch, predictTeams, predictionAccuracy } from '../lib/predict.js';
 
 /**
  * 🏟 Etkinlik gezgini (The Blue Alliance benzeri):
@@ -265,8 +266,8 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
           </p>
         )}
         {ev?.code && (
-          <div className="grid grid-cols-4 gap-1 rounded-2xl bg-surface p-1">
-            {[['teams', '👥 Takımlar'], ['matches', '🏁 Maçlar'], ['awards', '🏅 Ödüller'], ['video', `📹 Video${evVideos.length ? ` (${evVideos.length})` : ''}`]].map(([k, l]) => (
+          <div className="grid grid-cols-5 gap-1 rounded-2xl bg-surface p-1">
+            {[['teams', '👥 Takım'], ['matches', '🏁 Maç'], ['stats', '📈 İstatistik'], ['awards', '🏅 Ödül'], ['video', `📹 Video${evVideos.length ? ` (${evVideos.length})` : ''}`]].map(([k, l]) => (
               <button key={k} type="button" className={`min-h-[40px] rounded-xl text-xs font-bold sm:text-sm ${view === k && !team ? 'bg-accent text-accent-fg' : 'text-muted'}`} onClick={() => (setTeam(null), setView(k))}>{l}</button>
             ))}
           </div>
@@ -320,12 +321,14 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
         </section>
       )}
 
+      {mode === 'event' && ev?.code && !team && view === 'stats' && <EventStats ev={ev} names={names} onTeam={openTeam} onMatch={setMatch} />}
       {mode === 'event' && ev?.code && !team && view === 'awards' && <EventAwards ev={ev} names={names} onTeam={openTeam} />}
       {mode === 'event' && ev?.code && !team && view === 'video' && <VideoSettings ev={ev} videos={evVideos} onSave={onSave} by={by} finder={finder} onAuto={() => autoFind(true)} />}
 
       {match && (
         <MatchModal
           m={match}
+          ev={match._full || ev}
           names={names}
           videos={match._ev ? videos.filter((v) => v.eventCode === match._ev.code && !v.deleted) : evVideos}
           onSave={onSave}
@@ -439,6 +442,36 @@ function TeamSeason({ initial, onTeamChange, season: season0, videos, onSave, by
   const list = (data?.events || []).slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
   const allMs = list.flatMap((e) => (evs[e.code]?.matches || []).filter((m) => [...m.red.teams, ...m.blue.teams].includes(n)).map((m) => ({ ...m, _code: e.code })));
   const games = teamGames(allMs, n);
+  const upcoming = allMs.filter((m) => !m.played).sort((a, b) => (a.time || '9').localeCompare(b.time || '9'));
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!upcoming.length) return;
+    const id = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, [upcoming.length]);
+  const [shared, setShared] = useState('');
+  const share = async () => {
+    const q = data?.quick?.tot;
+    const text = [
+      `#${n} ${info.name || nm.name || ''}`.trim(),
+      `${season}-${String(Number(season) + 1).slice(2)} sezonu: ${list.length} etkinlik${rec.pts.length ? `, ${rec[0]}-${rec[1]}-${rec[2]}, ort. ${Math.round(rec.pts.reduce((a, b) => a + b, 0) / rec.pts.length)} puan, en yüksek ${Math.max(...rec.pts)}` : ''}`,
+      q ? `Dünya OPR ${q.value} (${q.rank}. / ${data.quick.count ?? '?'})` : '',
+      ...list.map((e) => `• ${e.name || e.code}: ${e.rank ? `${e.rank}. sıra` : ''}${e.wins != null ? ` ${e.wins}-${e.losses}-${e.ties}` : ''}${e.opr != null ? ` OPR ${e.opr}` : ''}`),
+      `https://ftcscout.org/teams/${n}`,
+    ].filter(Boolean).join('\n');
+    try {
+      if (navigator.share) await navigator.share({ title: `#${n}`, text });
+      else {
+        await navigator.clipboard.writeText(text);
+        setShared('Kopyalandı ✓');
+      }
+    } catch {
+      try {
+        await navigator.clipboard.writeText(text);
+        setShared('Kopyalandı ✓');
+      } catch { setShared('Paylaşılamadı'); }
+    }
+  };
   // Partner ve rakiplerin adları
   const others = [...new Set(games.flatMap((g) => [...g.partners, ...g.opps]))].filter((t) => !names[t]);
   useEffect(() => {
@@ -516,15 +549,40 @@ function TeamSeason({ initial, onTeamChange, season: season0, videos, onSave, by
           <div className="flex flex-wrap gap-2">
             {scouted.includes(n) && <button type="button" className="btn-primary min-h-[44px] px-3 text-sm" onClick={() => onOpenScouting?.(n)}>📝 Bizim scouting verimiz</button>}
             <a className="btn-ghost min-h-[44px] px-3 text-sm" href={`https://ftcscout.org/teams/${n}`} target="_blank" rel="noopener noreferrer">FTCScout ↗</a>
+            <button type="button" className="btn-ghost min-h-[44px] px-3 text-sm" onClick={share}>📤 Paylaş</button>
+            {shared && <span className="self-center text-xs text-muted">{shared}</span>}
           </div>
           {vidMsg && <p className="text-xs text-muted">{vidMsg}</p>}
           {busy && !list.length && <p className="text-sm text-muted">FTCScout’tan yükleniyor…</p>}
           {!busy && data && !list.length && <p className="text-sm text-muted">Bu sezon kayıtlı etkinliği yok.</p>}
         </section>
       )}
+      {n && data && upcoming.length > 0 && (
+        <section className="card grid gap-1.5">
+          <h3 className="font-bold">⏭ Sıradaki maçlar ({upcoming.length})</h3>
+          {upcoming.slice(0, 6).map((m) => {
+            const full = evs[m._code];
+            const p = full ? predictMatch(m, full) : null;
+            const red = m.red.teams.includes(n);
+            const pUs = p ? Math.round((red ? p.pRed : 1 - p.pRed) * 100) : null;
+            const t = Date.parse(m.time || '');
+            const mins = t ? Math.round((t - now) / 60000) : null;
+            return (
+              <button key={`${m._code}-${m.key}`} type="button" className="grid grid-cols-[4.6rem_1fr_auto] items-center gap-2 rounded-xl bg-raised p-2 text-left" onClick={() => onMatch({ ...m, _ev: { code: m._code, season }, _full: full })}>
+                <span className="text-sm font-extrabold">{m.label}<span className="block text-[11px] font-normal text-muted">{mins == null ? '' : mins > 0 ? (mins < 120 ? `${mins} dk sonra` : `${hm(m.time)}`) : 'şimdi / gecikmeli'}</span></span>
+                <span className="grid gap-0.5 text-xs">
+                  <span className="truncate"><span className={red ? 'text-red-alliance' : 'text-blue-alliance'}>●</span> Partner: {(red ? m.red : m.blue).teams.filter((x) => x !== n).join(' · ') || '–'}</span>
+                  <span className="truncate text-muted">Rakip: {(red ? m.blue : m.red).teams.join(' · ')}</span>
+                </span>
+                <span className="text-right text-xs">{pUs != null ? <><b className="text-base tabular-nums">%{pUs}</b><span className="block text-muted">kazanma</span></> : ''}</span>
+              </button>
+            );
+          })}
+        </section>
+      )}
       {n && data && (
         <>
-          <ScoreTrend games={games} onMatch={(m) => onMatch({ ...m, _ev: { code: m._code, season } })} />
+          <ScoreTrend games={games} onMatch={(m) => onMatch({ ...m, _ev: { code: m._code, season }, _full: evs[m._code] })} />
           <OprBreakdown events={list} />
           <PartnersOpponents games={games} names={names} onTeam={(t) => (setInput(String(t)), onTeamChange(String(t)))} />
         </>
@@ -549,7 +607,7 @@ function TeamSeason({ initial, onTeamChange, season: season0, videos, onSave, by
               {!ev && <p className="text-sm text-muted">Maçlar yükleniyor…</p>}
               {ev && !ms.length && <p className="text-sm text-muted">{ev.failed ? 'Maçlar FTCScout’tan alınamadı.' : 'Maç programı yok.'}</p>}
               {ms.map((m) => (
-                <MatchRow key={m.key} m={m} onOpen={(x) => onMatch({ ...x, _ev: { code: e.code, season } })} mine={n} hasVideo={!!videoFor(vids, m)} />
+                <MatchRow key={m.key} m={m} onOpen={(x) => onMatch({ ...x, _ev: { code: e.code, season }, _full: ev })} mine={n} hasVideo={!!videoFor(vids, m)} />
               ))}
             </section>
           );
@@ -562,6 +620,118 @@ function TeamSeason({ initial, onTeamChange, season: season0, videos, onSave, by
         </>
       )}
     </div>
+  );
+}
+
+function EventStats({ ev, names, onTeam, onMatch }) {
+  const ms = (ev.matches || []).filter((m) => m.played && m.red.score != null);
+  const sides = ms.flatMap((m) => [
+    { m, s: m.red, o: m.blue },
+    { m, s: m.blue, o: m.red },
+  ]);
+  const top = (f) => sides.filter((x) => f(x) != null).sort((a, b) => f(b) - f(a))[0];
+  const quals = sides.filter((x) => x.m.level === 'Quals' || /^Q/.test(x.m.label));
+  const avg = (a) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null);
+  const margins = ms.map((m) => ({ m, d: Math.abs(m.red.score - m.blue.score) }));
+  const close = margins.slice().sort((a, b) => a.d - b.d)[0];
+  const blow = margins.slice().sort((a, b) => b.d - a.d)[0];
+  const recs = [
+    ['🏆 En yüksek skor', top((x) => x.s.score), (x) => x.s.score],
+    ['🤖 En yüksek otonom', top((x) => x.s.auto), (x) => x.s.auto],
+    ['🎮 En yüksek TeleOp', top((x) => x.s.tele), (x) => x.s.tele],
+  ].filter(([, x]) => x);
+  const acc = predictionAccuracy(ev);
+  const leaders = (key, label) => {
+    const l = (ev.teams || []).filter((t) => t[key] != null).sort((a, b) => b[key] - a[key]).slice(0, 5);
+    if (!l.length) return null;
+    return (
+      <div className="grid content-start gap-1">
+        <span className="text-sm font-bold">{label}</span>
+        {l.map((t, i) => (
+          <button key={t.number} type="button" className="flex items-center gap-2 rounded-lg bg-raised px-2 py-1.5 text-left text-sm" onClick={() => onTeam(t.number)}>
+            <span className="w-4 text-xs text-muted">{i + 1}</span>
+            <b>#{t.number}</b>
+            <span className="min-w-0 flex-1 truncate text-xs text-muted">{names[t.number]?.name || ''}</span>
+            <span className="tabular-nums">{t[key]}</span>
+          </button>
+        ))}
+      </div>
+    );
+  };
+  return (
+    <div className="grid gap-3">
+      <section className="card grid gap-2">
+        <h3 className="font-bold">🏅 Rekorlar</h3>
+        {!ms.length && <p className="text-sm text-muted">Henüz oynanmış maç yok.</p>}
+        {recs.map(([l, x, f]) => (
+          <button key={l} type="button" className="flex items-center gap-2 rounded-xl bg-raised p-2 text-left text-sm" onClick={() => onMatch(x.m)}>
+            <span className="min-w-0 flex-1">{l}<span className="block text-xs text-muted">{x.m.label} · {x.s.teams.map((t) => `#${t}`).join(' + ')}</span></span>
+            <b className="text-xl tabular-nums">{f(x)}</b>
+          </button>
+        ))}
+        {ms.length > 0 && (
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {[
+              ['Ort. ittifak puanı (eleme öncesi)', avg(quals.map((x) => x.s.score))],
+              ['En yakın maç', close ? `${close.m.label} · ${close.d}` : '–'],
+              ['En farklı maç', blow ? `${blow.m.label} · ${blow.d}` : '–'],
+            ].map(([l, v]) => (
+              <div key={l} className="rounded-xl bg-raised p-2">
+                <div className="text-base font-extrabold tabular-nums">{v ?? '–'}</div>
+                <div className="text-[11px] text-muted">{l}</div>
+              </div>
+            ))}
+          </div>
+        )}
+        {acc && <p className="text-xs text-muted">🔮 OPR tahmini bu etkinlikte {acc.n} maçın {acc.ok}’inde kazananı bildi (%{acc.pct}).</p>}
+      </section>
+      <section className="card grid gap-3 sm:grid-cols-3">
+        {leaders('opr', '⭐ En yüksek OPR')}
+        {leaders('oprAuto', '🤖 Otonom OPR')}
+        {leaders('oprDc', '🎮 TeleOp OPR')}
+      </section>
+      <Predictor ev={ev} names={names} />
+    </div>
+  );
+}
+
+/** 🔮 Maç tahmincisi: istediğiniz 2+2 takımı seçin */
+function Predictor({ ev, names }) {
+  const teams = (ev.teams || []).filter((t) => t.opr != null).sort((a, b) => Number(a.number) - Number(b.number));
+  const [sel, setSel] = useState(['', '', '', '']);
+  if (teams.length < 4) return null;
+  const set = (i, v) => setSel((x) => x.map((y, k) => (k === i ? v : y)));
+  const red = sel.slice(0, 2).filter(Boolean);
+  const blue = sel.slice(2).filter(Boolean);
+  const p = red.length && blue.length ? predictTeams(red, blue, ev, eventSigma(ev)) : null;
+  const pick = (i) => (
+    <select key={i} className="input py-1 text-sm" value={sel[i]} onChange={(e) => set(i, e.target.value)} aria-label={`${i < 2 ? 'Kırmızı' : 'Mavi'} takım ${(i % 2) + 1}`}>
+      <option value="">— takım —</option>
+      {teams.map((t) => (
+        <option key={t.number} value={t.number} disabled={sel.includes(t.number) && sel[i] !== t.number}>#{t.number} {names[t.number]?.name ? `· ${names[t.number].name.slice(0, 18)}` : ''} (OPR {t.opr})</option>
+      ))}
+    </select>
+  );
+  return (
+    <section className="card grid gap-2">
+      <h3 className="font-bold">🔮 Maç tahmincisi</h3>
+      <p className="text-xs text-muted">Herhangi iki ittifakı seçin; OPR’a göre tahmini skor ve kazanma ihtimali hesaplanır. İttifak seçimi öncesi “bu takımla birleşirsek?” sorusu için kullanın.</p>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="grid gap-1 rounded-xl bg-red-alliance/15 p-2">{[0, 1].map(pick)}</div>
+        <div className="grid gap-1 rounded-xl bg-blue-alliance/15 p-2">{[2, 3].map(pick)}</div>
+      </div>
+      {p && (
+        <div className="flex items-center gap-2 rounded-xl bg-raised p-2 tabular-nums">
+          <b className="w-10 text-right text-2xl text-red-alliance">{p.red}</b>
+          <span className="flex h-3 flex-1 overflow-hidden rounded-full bg-surface" role="img" aria-label={`Kırmızı kazanma ihtimali yüzde ${Math.round(p.pRed * 100)}`}>
+            <span className="h-3 bg-red-alliance" style={{ width: `${Math.round(p.pRed * 100)}%` }} />
+            <span className="h-3 flex-1 bg-blue-alliance" style={{ marginLeft: 2 }} />
+          </span>
+          <b className="w-10 text-2xl text-blue-alliance">{p.blue}</b>
+          <span className="w-24 text-xs text-muted">kırmızı %{Math.round(p.pRed * 100)} · mavi %{100 - Math.round(p.pRed * 100)}</span>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -674,7 +844,32 @@ function TeamPage({ n, ev, names, videos, onBack, onMatch, scouted, onOpenScouti
   );
 }
 
-function MatchModal({ m, names, videos, onSave, onClose, onTeam, onSetup }) {
+function Prediction({ m, ev }) {
+  const p = ev ? predictMatch(m, ev) : null;
+  if (!p) return null;
+  const redPct = Math.round(p.pRed * 100);
+  const played = m.played && m.red.score != null;
+  const right = played && m.red.score !== m.blue.score && p.red !== p.blue ? p.red > p.blue === m.red.score > m.blue.score : null;
+  return (
+    <div className="mb-3 grid gap-1.5 rounded-xl bg-raised p-3 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <b>🔮 {played ? 'Beklenen' : 'Tahmin'} (OPR)</b>
+        {right != null && <span className={`text-xs font-bold ${right ? 'text-ok' : 'text-bad'}`}>{right ? '✓ tahmin tuttu' : '✗ sürpriz sonuç'}</span>}
+      </div>
+      <div className="flex items-center gap-2 tabular-nums">
+        <span className="w-10 text-right font-extrabold text-red-alliance">{p.red}</span>
+        <span className="flex h-3 flex-1 overflow-hidden rounded-full bg-surface" role="img" aria-label={`Kırmızı kazanma ihtimali yüzde ${redPct}`}>
+          <span className="h-3 bg-red-alliance" style={{ width: `${redPct}%` }} />
+          <span className="h-3 flex-1 bg-blue-alliance" style={{ marginLeft: 2 }} />
+        </span>
+        <span className="w-10 font-extrabold text-blue-alliance">{p.blue}</span>
+      </div>
+      <p className="text-xs text-muted">Kazanma ihtimali: kırmızı %{redPct} · mavi %{100 - redPct}{played ? ` · gerçek: ${m.red.score}–${m.blue.score}` : ''}</p>
+    </div>
+  );
+}
+
+function MatchModal({ m, ev, names, videos, onSave, onClose, onTeam, onSetup }) {
   const vf = videoFor(videos, m);
   const nudge = async (d) => {
     if (!vf) return;
@@ -712,6 +907,7 @@ function MatchModal({ m, names, videos, onSave, onClose, onTeam, onSetup }) {
             📹 Bu maçın videosu henüz yok – YouTube’da otomatik aramak ya da elle ayarlamak için dokunun →
           </button>
         )}
+        <Prediction m={m} ev={ev} />
         <div className="grid gap-2">
           <Score side={m.red} color="red" win={m.played && m.red.score > m.blue.score} onTeam={(t) => (onClose(), onTeam(t))} names={names} />
           <Score side={m.blue} color="blue" win={m.played && m.blue.score > m.red.score} onTeam={(t) => (onClose(), onTeam(t))} names={names} />
