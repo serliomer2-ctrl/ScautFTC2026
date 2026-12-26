@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { cachedEvent, cachedTeamNames, cachedTeamSeason, lastEventPref, loadEvent, loadTeamNames, loadTeamSeason } from '../lib/ftcscout.js';
 import { useFtcEvent } from './FtcScoutInfo.jsx';
 import { findEventVideos } from '../lib/ytfind.js';
+import { AwardsList, CompareTeams, OprBreakdown, PartnersOpponents, PastSeasons, ScoreTrend, awardLabel, teamGames } from './TeamExtras.jsx';
+import { cachedEventAwards, loadEventAwards } from '../lib/ftcscout.js';
 
 /**
  * 🏟 Etkinlik gezgini (The Blue Alliance benzeri):
@@ -263,9 +265,9 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
           </p>
         )}
         {ev?.code && (
-          <div className="grid grid-cols-3 gap-1 rounded-2xl bg-surface p-1">
-            {[['teams', '👥 Takımlar'], ['matches', '🏁 Maçlar'], ['video', `📹 Video${evVideos.length ? ` (${evVideos.length})` : ''}`]].map(([k, l]) => (
-              <button key={k} type="button" className={`min-h-[40px] rounded-xl text-sm font-bold ${view === k && !team ? 'bg-accent text-accent-fg' : 'text-muted'}`} onClick={() => (setTeam(null), setView(k))}>{l}</button>
+          <div className="grid grid-cols-4 gap-1 rounded-2xl bg-surface p-1">
+            {[['teams', '👥 Takımlar'], ['matches', '🏁 Maçlar'], ['awards', '🏅 Ödüller'], ['video', `📹 Video${evVideos.length ? ` (${evVideos.length})` : ''}`]].map(([k, l]) => (
+              <button key={k} type="button" className={`min-h-[40px] rounded-xl text-xs font-bold sm:text-sm ${view === k && !team ? 'bg-accent text-accent-fg' : 'text-muted'}`} onClick={() => (setTeam(null), setView(k))}>{l}</button>
             ))}
           </div>
         )}
@@ -318,6 +320,7 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
         </section>
       )}
 
+      {mode === 'event' && ev?.code && !team && view === 'awards' && <EventAwards ev={ev} names={names} onTeam={openTeam} />}
       {mode === 'event' && ev?.code && !team && view === 'video' && <VideoSettings ev={ev} videos={evVideos} onSave={onSave} by={by} finder={finder} onAuto={() => autoFind(true)} />}
 
       {match && (
@@ -336,9 +339,37 @@ export default function EventBrowser({ videos = [], onSave, by, myTeam, scouted 
 }
 
 /** 🤖 Takım: etkinlik kodu olmadan bir takımın sezonu – bilgiler, bütün etkinlikleri ve bütün maçları (videolarıyla) */
-function TeamSeason({ initial, onTeamChange, season, videos, onSave, by, names, setNames, onMatch, onOpenEvent, scouted, onOpenScouting }) {
+const lsList = (k) => {
+  try {
+    return JSON.parse(localStorage.getItem(k)) || [];
+  } catch {
+    return [];
+  }
+};
+const lsSet = (k, v) => {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch { /* dolu */ }
+};
+
+function TeamSeason({ initial, onTeamChange, season: season0, videos, onSave, by, names, setNames, onMatch, onOpenEvent, scouted, onOpenScouting }) {
   const [input, setInput] = useState(initial || '');
   const n = String(initial || '').replace(/\D/g, '');
+  const [season, setSeason] = useState(season0);
+  const [favs, setFavs] = useState(() => lsList('bb2.evb.favs'));
+  const [recent, setRecent] = useState(() => lsList('bb2.evb.recent'));
+  useEffect(() => {
+    if (!n) return;
+    const r = [n, ...lsList('bb2.evb.recent').filter((x) => x !== n)].slice(0, 8);
+    lsSet('bb2.evb.recent', r);
+    setRecent(r);
+  }, [n]);
+  const isFav = favs.includes(n);
+  const toggleFav = () => {
+    const f = isFav ? favs.filter((x) => x !== n) : [...favs, n];
+    lsSet('bb2.evb.favs', f);
+    setFavs(f);
+  };
   const [data, setData] = useState(() => (n ? cachedTeamSeason(season, n) : null));
   const [evs, setEvs] = useState({}); // code → etkinlik (maçlarıyla)
   const [busy, setBusy] = useState(false);
@@ -406,7 +437,15 @@ function TeamSeason({ initial, onTeamChange, season, videos, onSave, by, names, 
   const info = data?.info || {};
   const q = data?.quick;
   const list = (data?.events || []).slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
-  const allMs = list.flatMap((e) => (evs[e.code]?.matches || []).filter((m) => [...m.red.teams, ...m.blue.teams].includes(n)));
+  const allMs = list.flatMap((e) => (evs[e.code]?.matches || []).filter((m) => [...m.red.teams, ...m.blue.teams].includes(n)).map((m) => ({ ...m, _code: e.code })));
+  const games = teamGames(allMs, n);
+  // Partner ve rakiplerin adları
+  const others = [...new Set(games.flatMap((g) => [...g.partners, ...g.opps]))].filter((t) => !names[t]);
+  useEffect(() => {
+    if (others.length) loadTeamNames(others.slice(0, 40), setNames).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [others.join(',')]);
+  const allEvMatches = list.flatMap((e) => evs[e.code]?.matches || []);
   const rec = allMs.reduce(
     (a, m) => {
       if (!m.played || m.red.score == null) return a;
@@ -430,14 +469,29 @@ function TeamSeason({ initial, onTeamChange, season, videos, onSave, by, names, 
         <input className="input" inputMode="numeric" placeholder="Takım numarası (örn. 37677)" value={input} onChange={(e) => setInput(e.target.value)} aria-label="Takım numarası" />
         <button type="submit" className="btn-primary px-4" disabled={busy && input.replace(/\D/g, '') === n}>{busy ? '⏳' : 'Getir'}</button>
         {err && <p className="col-span-2 text-sm text-bad">{err}</p>}
-        <p className="col-span-2 text-xs text-muted">Etkinlik kodu gerekmez: takımın {season}-{Number(season) + 1} sezonundaki bütün etkinlikleri ve maçları FTCScout’tan gelir.</p>
+        <div className="col-span-2 flex flex-wrap items-center gap-1.5">
+          <select className="input w-auto py-1 text-sm" value={season} onChange={(e) => setSeason(Number(e.target.value))} aria-label="Sezon">
+            {Array.from({ length: Math.max(1, Number(season0) - 2019 + 1) }, (_, i) => Number(season0) - i).map((y) => (
+              <option key={y} value={y}>{y}-{String(y + 1).slice(2)} sezonu</option>
+            ))}
+          </select>
+          {[...new Set([...favs, ...recent])].filter((x) => x !== n).slice(0, 10).map((x) => (
+            <button key={x} type="button" className="rounded-full bg-raised px-2.5 py-1 text-xs font-bold" onClick={() => (setInput(x), onTeamChange(x))} title={names[x]?.name || ''}>
+              {favs.includes(x) ? '⭐ ' : ''}#{x}
+            </button>
+          ))}
+        </div>
+        <p className="col-span-2 text-xs text-muted">Etkinlik kodu gerekmez: takımın seçili sezondaki bütün etkinlikleri ve maçları FTCScout’tan gelir.</p>
       </form>
       {n && (data || busy) && (
         <section className="card grid gap-3">
           <div className="flex items-center gap-3">
             {nm.avatar ? <img src={nm.avatar} alt="" className="h-16 w-16 rounded-2xl bg-white object-contain" /> : <span className="grid h-16 w-16 place-items-center rounded-2xl bg-raised text-3xl">🤖</span>}
             <div className="min-w-0">
-              <h2 className="text-2xl font-extrabold">#{n} {info.name || nm.name || ''}</h2>
+              <h2 className="text-2xl font-extrabold">
+                #{n} {info.name || nm.name || ''}
+                <button type="button" className="ml-2 align-middle text-xl" onClick={toggleFav} aria-label={isFav ? 'Favorilerden çıkar' : 'Favorilere ekle'} title={isFav ? 'Favorilerden çıkar' : 'Favorilere ekle'}>{isFav ? '⭐' : '☆'}</button>
+              </h2>
               <p className="text-sm text-muted">{[info.school || nm.school, info.city || nm.city, info.country].filter(Boolean).join(' · ')}{info.rookieYear ? ` · çaylak yılı ${info.rookieYear}` : ''}</p>
             </div>
           </div>
@@ -449,7 +503,7 @@ function TeamSeason({ initial, onTeamChange, season, videos, onSave, by, names, 
               ['En yüksek', rec.pts.length ? Math.max(...rec.pts) : '–'],
             ].map(([l, v]) => (
               <div key={l} className="rounded-xl bg-raised p-2">
-                <div className="text-lg font-extrabold tabular-nums">{v}</div>
+                <div className={`${String(v).length > 5 ? 'text-sm' : 'text-lg'} whitespace-nowrap font-extrabold tabular-nums`}>{v}</div>
                 <div className="text-[11px] text-muted">{l}</div>
               </div>
             ))}
@@ -467,6 +521,13 @@ function TeamSeason({ initial, onTeamChange, season, videos, onSave, by, names, 
           {busy && !list.length && <p className="text-sm text-muted">FTCScout’tan yükleniyor…</p>}
           {!busy && data && !list.length && <p className="text-sm text-muted">Bu sezon kayıtlı etkinliği yok.</p>}
         </section>
+      )}
+      {n && data && (
+        <>
+          <ScoreTrend games={games} onMatch={(m) => onMatch({ ...m, _ev: { code: m._code, season } })} />
+          <OprBreakdown events={list} />
+          <PartnersOpponents games={games} names={names} onTeam={(t) => (setInput(String(t)), onTeamChange(String(t)))} />
+        </>
       )}
       {n &&
         list.map((e) => {
@@ -493,7 +554,48 @@ function TeamSeason({ initial, onTeamChange, season, videos, onSave, by, names, 
             </section>
           );
         })}
+      {n && data && (
+        <>
+          <AwardsList n={n} />
+          <PastSeasons n={n} rookie={info.rookieYear || nm.rookie} season={season} />
+          <CompareTeams key={`${n}-${season}`} a={n} season={season} allMatches={allEvMatches} names={names} />
+        </>
+      )}
     </div>
+  );
+}
+
+function EventAwards({ ev, names, onTeam }) {
+  const [list, setList] = useState(() => cachedEventAwards(ev.season, ev.code));
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let off = false;
+    loadEventAwards(ev.season, ev.code)
+      .then((l) => !off && setList(l))
+      .catch((e) => !off && setErr(e.message));
+    return () => {
+      off = true;
+    };
+  }, [ev.season, ev.code]);
+  const order = (a) => (/^Winner|^Finalist/.test(a.type) ? 0 : a.type === 'Inspire' ? 1 : 2);
+  const sorted = (list || []).slice().sort((a, b) => order(a) - order(b) || String(a.type).localeCompare(String(b.type)) || (a.place || 0) - (b.place || 0));
+  return (
+    <section className="card grid gap-1.5">
+      {!list && !err && <p className="text-sm text-muted">Yükleniyor…</p>}
+      {err && !list && <p className="text-sm text-bad">{err}</p>}
+      {list && !list.length && <p className="text-sm text-muted">Bu etkinlikte henüz ödül açıklanmamış.</p>}
+      {sorted.map((a, i) => {
+        const l = awardLabel(a);
+        return (
+          <button key={i} type="button" className="flex items-center gap-2 rounded-xl bg-raised p-2 text-left text-sm" onClick={() => onTeam(a.team)}>
+            <span className="text-lg">{l.icon}</span>
+            <span className="min-w-0 flex-1">{l.text}</span>
+            <b className="tabular-nums">#{a.team}</b>
+            <span className="hidden max-w-[9rem] truncate text-xs text-muted sm:inline">{names[a.team]?.name || ''}</span>
+          </button>
+        );
+      })}
+    </section>
   );
 }
 

@@ -266,6 +266,9 @@ export async function loadTeamSeason(season, teamNo) {
           played: s.qualMatchesPlayed ?? null,
           opr: num(s.opr?.totalPointsNp),
           avg: num(s.avg?.totalPointsNp),
+          // Puan kalemlerine göre OPR (sezona özgü alanlar, ör. autoArtifactPoints)
+          oprParts: Object.fromEntries(Object.entries(s.opr || {}).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, num(v)])),
+          high: num(s.max?.totalPointsNp ?? s.max?.totalPoints),
         };
       })
       .sort((a, b) => (a.start || '9').localeCompare(b.start || '9')),
@@ -305,4 +308,61 @@ export async function loadTeamNames(numbers, onProgress) {
     localStorage.setItem(NAMES_KEY, JSON.stringify(cache));
   } catch { /* dolu */ }
   return cache;
+}
+
+/* ---------------- ödüller ve geçmiş sezonlar ---------------- */
+function cacheGet(k) {
+  try {
+    return JSON.parse(localStorage.getItem(k));
+  } catch {
+    return null;
+  }
+}
+function cacheSet(k, v) {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch { /* dolu */ }
+}
+export const cachedTeamAwards = (n) => cacheGet(`bb2.ftcaw.${n}`);
+/** Takımın bütün sezonlardaki ödülleri */
+export async function loadTeamAwards(n) {
+  const list = (await get(`/teams/${n}/awards`, 2)) || [];
+  const out = list.map((a) => ({ season: a.season, event: a.eventCode, type: a.type, place: a.placement, person: a.personName || null }));
+  cacheSet(`bb2.ftcaw.${n}`, out);
+  return out;
+}
+export const cachedEventAwards = (s, c) => cacheGet(`bb2.ftcevaw.${s}.${c}`);
+export async function loadEventAwards(season, code) {
+  const list = (await get(`/events/${season}/${code}/awards`, 2)) || [];
+  const out = list.map((a) => ({ team: String(a.teamNumber), type: a.type, place: a.placement, person: a.personName || null }));
+  cacheSet(`bb2.ftcevaw.${season}.${code}`, out);
+  return out;
+}
+export const cachedPastSeasons = (n) => cacheGet(`bb2.ftcpast.${n}`);
+/** Takımın geçmiş sezonları: dünya OPR sırası, etkinlik sayısı, G-M-B, en iyi sıra */
+export async function loadPastSeasons(n, fromYear, toYear) {
+  const years = [];
+  for (let y = toYear; y >= fromYear && years.length < 8; y--) years.push(y);
+  const rows = await Promise.all(
+    years.map(async (y) => {
+      const [q, e] = await Promise.allSettled([get(`/teams/${n}/quick-stats?season=${y}`, 1), get(`/teams/${n}/events/${y}`, 1)]);
+      const qs = q.status === 'fulfilled' ? q.value : null;
+      const evs = e.status === 'fulfilled' ? e.value || [] : [];
+      if (!qs && !evs.length) return null;
+      const sum = evs.reduce((a, x) => ({ w: a.w + (x.stats?.wins || 0), l: a.l + (x.stats?.losses || 0), t: a.t + (x.stats?.ties || 0) }), { w: 0, l: 0, t: 0 });
+      const ranks = evs.map((x) => x.stats?.rank).filter((r) => r != null);
+      return {
+        season: y,
+        opr: num(qs?.tot?.value),
+        rank: qs?.tot?.rank ?? null,
+        count: qs?.count ?? null,
+        events: evs.length,
+        ...sum,
+        best: ranks.length ? Math.min(...ranks) : null,
+      };
+    }),
+  );
+  const out = rows.filter(Boolean);
+  cacheSet(`bb2.ftcpast.${n}`, out);
+  return out;
 }

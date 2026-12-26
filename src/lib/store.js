@@ -60,7 +60,7 @@ export function freeOptionalStorage(keepEventKey) {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
       if (!k || k === keepEventKey) continue;
-      if (k.startsWith('bb2.ftcteam.') || k.startsWith('bb2.ftcscout.') || k === 'bb2.i18n') {
+      if (/^bb2.(ftcteam|ftcscout|ftcaw|ftcevaw|ftcpast)./.test(k) || k === 'bb2.ftcnames' || k === 'bb2.i18n') {
         freed += (localStorage.getItem(k) || '').length;
         localStorage.removeItem(k);
       }
